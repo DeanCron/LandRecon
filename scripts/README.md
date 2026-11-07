@@ -145,5 +145,6 @@ az login                                    # one-time
 ```
 
 Once the URL is known, set `NOISE_PMTILES_URL` as a GitHub Actions repo
-variable (see `DEPLOY.md`) and rebuild. Local `npm run dev` ignores the
-variable and falls back to `/data/airport-noise.pmtiles`.
+variable (see `DEPLOY.md`) and rebuild. Local `npm run dev` ignores that
+variable: it uses `VITE_NOISE_PMTILES_URL` if you set it, otherwise it reads
+`public/data/airport-noise.pmtiles` (git-ignored, so save your own build there).
