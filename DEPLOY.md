@@ -18,7 +18,7 @@ Azure Container Apps
     └── /usr/share/nginx/html/     (dist/ from `vite build`)
         ├── index.html
         ├── assets/...
-        └── data/airport-noise.pmtiles   (bundled fallback copy)
+        └── data/...                     (static JSON datasets; no PMTiles)
 ```
 
 The container has no Python, no GDAL, no tile-rendering code — it just
@@ -263,7 +263,7 @@ In GitHub repo → Settings → Secrets and variables → Actions:
 |------|-------|
 | `AZURE_CONTAINER_APP_NAME` | `landrecon` |
 | `AZURE_RESOURCE_GROUP` | `LandRecon-RG` |
-| `NOISE_PMTILES_URL` | Public URL of the uploaded PMTiles archive, e.g. `https://landreconstorage.blob.core.windows.net/tiles/airport-noise.pmtiles`. Leave blank to fall back to the bundled `/data/airport-noise.pmtiles` copy. |
+| `NOISE_PMTILES_URL` | Public URL of the uploaded PMTiles archive, e.g. `https://landreconstorage.blob.core.windows.net/tiles/airport-noise.pmtiles`. Required for the Airport Noise layer: if blank, the app requests `/data/airport-noise.pmtiles`, which the container does not serve (`*.pmtiles` is git-ignored), so the layer will not load. |
 | `GA_MEASUREMENT_ID` | Optional. Google Analytics 4 Measurement ID (`G-XXXXXXXXXX`). Leave blank to disable analytics — the gtag script will not be loaded and no events will be sent. |
 
 ---
@@ -326,5 +326,8 @@ npm install
 npm run dev
 ```
 
-Vite serves `public/data/airport-noise.pmtiles` directly with native HTTP
-range support — no proxy or backend required.
+The Airport Noise layer needs the PMTiles archive. Either set
+`VITE_NOISE_PMTILES_URL` (e.g. in `.env.local`) to the hosted blob, or build
+one with `scripts/build_noise_pmtiles.py` and save it as
+`public/data/airport-noise.pmtiles` (git-ignored). Vite serves a local file with
+native HTTP range support — no proxy or backend required.
