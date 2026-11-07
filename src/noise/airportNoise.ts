@@ -11,8 +11,8 @@
 //                                    the visual layer being mounted)
 
 import type L from 'leaflet'
-import { leafletLayer, PolygonSymbolizer, type Feature } from 'protomaps-leaflet'
-import { PMTiles } from 'pmtiles'
+import { leafletLayer, PolygonSymbolizer, type Feature, type LeafletLayerOptions } from 'protomaps-leaflet'
+import type { PMTiles } from 'pmtiles'
 import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import Pbf from 'pbf'
 import {
@@ -24,6 +24,7 @@ import {
   colorForDbMin,
   type LegendBand,
 } from './legend'
+import { createResilientPMTiles } from './resilientPmtiles'
 
 // Re-export the constants so legacy importers (and tests) continue to work,
 // even though the canonical home for them is ./legend.
@@ -40,6 +41,8 @@ export interface NoiseLayerOptions {
   opacity?: number
   attribution?: string
   bounds?: L.LatLngBoundsExpression
+  /** Called when the archive can't be read even after retries. */
+  onLoadError?: (err: unknown) => void
 }
 
 /**
@@ -49,8 +52,15 @@ export interface NoiseLayerOptions {
  */
 export function createNoiseLayer(url: string, opts: NoiseLayerOptions = {}): L.Layer {
   const opacity = opts.opacity ?? 0.7
+  // Given a bare URL, protomaps-leaflet builds its own PMTiles, which never
+  // retries and stays broken after one failed request. Hand it our reader
+  // instead. It ships its own pmtiles 3.x, so the PMTiles types don't line up,
+  // but it only ever calls getZxy(), which both versions share.
+  const source = createResilientPMTiles(url, {
+    onError: opts.onLoadError,
+  }) as unknown as NonNullable<LeafletLayerOptions['url']>
   const layer = leafletLayer({
-    url,
+    url: source,
     attribution: opts.attribution ?? 'Noise: FAA/BTS Aviation Noise 2022',
     bounds: opts.bounds,
     // The archive stops at z12, but protomaps-leaflet assumes 15 and would ask
@@ -75,7 +85,7 @@ const pmtilesCache = new Map<string, PMTiles>()
 function getPMTiles(url: string): PMTiles {
   let p = pmtilesCache.get(url)
   if (!p) {
-    p = new PMTiles(url)
+    p = createResilientPMTiles(url)
     pmtilesCache.set(url, p)
   }
   return p

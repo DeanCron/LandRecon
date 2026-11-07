@@ -4,7 +4,8 @@ const mocks = vi.hoisted(() => ({
   getZxy: vi.fn(),
 }))
 
-vi.mock('pmtiles', () => ({
+vi.mock('pmtiles', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('pmtiles')>()),
   PMTiles: class {
     getZxy(...args: unknown[]) {
       return mocks.getZxy(...args)

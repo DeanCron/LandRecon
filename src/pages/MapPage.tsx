@@ -801,6 +801,7 @@ function MapPage() {
   const floodLoadingRef = useRef(false)
   const tornadoLoadingRef = useRef(false)
   const aqiLoadingRef = useRef(false)
+  const noiseLoadingRef = useRef(false)
   const powerLineLoadingRef = useRef(false)
   const initialUrlStateAppliedRef = useRef(false)
   // Monotonic counter so an in-flight analysis can detect that the user has
@@ -822,6 +823,7 @@ function MapPage() {
   const [resolvedLocationKey, setResolvedLocationKey] = useState<string | null>(null)
   const reportReady = status === 'ready' && resolvedLocationKey === locationKey
   const [noiseVisible, setNoiseVisible] = useState(false)
+  const [noiseLoading, setNoiseLoading] = useState(false)
   const [superfundVisible, setSuperfundVisible] = useState(false)
   const [superfundLoading, setSuperfundLoading] = useState(false)
   const [floodVisible, setFloodVisible] = useState(false)
@@ -3630,14 +3632,35 @@ function MapPage() {
   const toggleNoise = async () => {
     const map = mapRef.current
     const airportLayer = airportLayerRef.current
-    if (!map) return
+    if (!map || noiseLoadingRef.current) return
     dbg('toggle', `noise → ${noiseVisible ? 'OFF' : 'ON'}`)
 
     // Lazily create the noise layer on first toggle so the PMTiles +
-    // protomaps-leaflet deps don't sit in the initial MapPage chunk.
+    // protomaps-leaflet deps don't sit in the initial MapPage chunk. The
+    // loading flag keeps a second tap (the chunk can take a while on a phone)
+    // from building another layer on top of the first.
     if (!noiseLayerRef.current) {
-      const { createNoiseLayer } = await loadAirportNoiseModule()
-      noiseLayerRef.current = createNoiseLayer(NOISE_PMTILES_URL, { opacity: 0.7 })
+      noiseLoadingRef.current = true
+      setNoiseLoading(true)
+      try {
+        const { createNoiseLayer } = await loadAirportNoiseModule()
+        if (mapRef.current !== map) return
+        noiseLayerRef.current = createNoiseLayer(NOISE_PMTILES_URL, {
+          opacity: 0.7,
+          onLoadError: () => {
+            trackEvent('layer_error', { layer: 'noise', stage: 'tiles' })
+            notifyLayerErrorRef.current('airport noise data')
+          },
+        })
+      } catch (err) {
+        console.error('Failed to load the airport noise layer:', err)
+        trackEvent('layer_error', { layer: 'noise', stage: 'module' })
+        setLayerNotice("Couldn't load airport noise. Check your connection, then reload or open the site in a new tab.")
+        return
+      } finally {
+        noiseLoadingRef.current = false
+        setNoiseLoading(false)
+      }
     }
     const layer = noiseLayerRef.current as L.GridLayer
 
@@ -6397,7 +6420,10 @@ function MapPage() {
                 onChange={toggleNoise}
                 disabled={status !== 'ready'}
               />
-              <span className="layer-label">Airport Noise</span>
+              <span className="layer-label">
+                Airport Noise
+                {noiseLoading && <span className="layer-loading"> ⏳</span>}
+              </span>
             </label>
             {noiseVisible && (
               <div className="noise-legend">
