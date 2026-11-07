@@ -1,5 +1,5 @@
 import { consumeAnalysisSlot } from '../map/analysisThrottle'
-import { lazy, Suspense, useEffect, useRef, useState, useCallback, useMemo, memo } from 'react'
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState, useCallback, useMemo, memo } from 'react'
 import { Link, useLocation, useSearchParams, useNavigate } from 'react-router-dom'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -213,6 +213,7 @@ import { downloadReconPdf } from '../map/pdfExport'
 import { addBaseLayer, parseBaseMapId, type BaseMapId } from '../map/baseLayer'
 import { patchTooltipClickBehavior } from '../map/tooltipFix'
 import { loadAirportNoiseModule } from '../noise/loadAirportNoise'
+import { shouldAutoShowNoise } from '../map/noiseAutoShow'
 import {
   COSTCO_ANALYSIS_RADIUS_MI,
   ER_ANALYSIS_RADIUS_MI,
@@ -2223,6 +2224,12 @@ function MapPage() {
           return null
         }
         const level = band.dbMin
+        // Publish the contour now so the map's noise layer can switch on without
+        // waiting for the airport-name lookup below, which goes through a public
+        // Overpass mirror and can run to its full 15 s timeout. The card, score
+        // and saving still wait for `noiseLoading` / progress, which only the
+        // final commit clears.
+        commitResults((prev) => ({ ...prev, noiseLevel: level }))
 
         let airportName: string | null = null
         let airportCode: string | null = null
@@ -5428,6 +5435,9 @@ function MapPage() {
     setTrafficVisible(!trafficVisible)
   }
 
+  // Location the airport noise auto-show below has already been decided for.
+  const noiseAutoShownForRef = useRef<string | null>(null)
+
   // Restore layer state from URL params (one-shot, when map becomes ready).
   // The base map is not handled here: it is chosen when the map is created.
   useEffect(() => {
@@ -5437,6 +5447,9 @@ function MapPage() {
 
     const layersParam = searchParams.get('layers')
     if (!layersParam) return
+    // A share link's layer list is exactly what the sharer saw, so the noise
+    // auto-show must not add to it (or flip `layers=noise` back off).
+    noiseAutoShownForRef.current = locationKey
     const requested = new Set(layersParam.split(',').map((s) => s.trim()))
     const unknown = [...requested].filter((id) => !SHARE_LAYER_IDS.includes(id as ShareLayerId))
     if (unknown.length) dbg('share', `Ignoring unknown layer id(s) from share link: ${unknown.join(', ')}`)
@@ -5460,6 +5473,30 @@ function MapPage() {
     if (requested.has('slr')) toggleSlr()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status])
+
+  // Show the airport noise contours as soon as the report finds this address
+  // inside one, so the map shows what the "Airport Noise" card describes
+  // without a trip through Map Layers. Decided once per location: turning the
+  // layer off afterwards sticks until a different address is reported.
+  const autoShowNoise = useEffectEvent(() => {
+    if (!noiseVisible) void toggleNoise()
+  })
+  useEffect(() => {
+    if (!shouldAutoShowNoise({
+      reportReady,
+      noiseError: analysisResults.noiseError,
+      noiseLevel: analysisResults.noiseLevel,
+      locationKey,
+      handledLocationKey: noiseAutoShownForRef.current,
+    })) return
+    noiseAutoShownForRef.current = locationKey
+    autoShowNoise()
+  }, [
+    reportReady,
+    analysisResults.noiseError,
+    analysisResults.noiseLevel,
+    locationKey,
+  ])
 
   // Drop "analysis highlight" pins on the map whenever analysis finishes.
   // These live in their own layer groups (added at map init) so they do NOT
