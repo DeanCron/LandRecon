@@ -126,7 +126,7 @@ function CompareScorecard({ saved, onRemove, onReanalyze }: Props) {
               {sa.locationError && <p role="alert">{sa.locationError}</p>}
               <div className="compare-rank-sub">
                 <span className="compare-loc-date">{sa.date}</span>
-                {isWinner && <span className="compare-best-tag">Best match</span>}
+                {isWinner && <span className="compare-best-tag">Highest Recon score</span>}
                 {!isWinner && deltaPts < 0 && (
                   <span className="compare-delta">{deltaPts} pts vs. #1</span>
                 )}
