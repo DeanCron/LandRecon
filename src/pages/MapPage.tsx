@@ -87,6 +87,7 @@ import { ShareModal } from '../components/ShareModal'
 import { useDevTodos } from '../hooks/useDevTodos'
 import { DevTodosModal } from '../components/DevTodosModal'
 import { fetchOverpass } from '../map/overpass'
+import { fetchNearestAirport } from '../map/nearestAirport'
 import {
   POWER_MIN_ZOOM,
   POWER_VOLT_COLORS,
@@ -2216,6 +2217,9 @@ function MapPage() {
       pendingProgressUpdaters.push(updater)
       scheduleAnalysisFlush()
     }
+    // The contour band at the address, from the PMTiles archive. This is all the
+    // noise card, the score and saving need, so it resolves as soon as the tile
+    // query does and never waits on anything else.
     const fetchNoiseAnalysis = async () => {
       const finishTiming = startPerformanceSpan('api_noise_pmtiles')
       try {
@@ -2225,56 +2229,34 @@ function MapPage() {
           finishTiming('success', { matched: false })
           return null
         }
-        const level = band.dbMin
-        // Publish the contour now so the map's noise layer can switch on without
-        // waiting for the airport-name lookup below, which goes through a public
-        // Overpass mirror and can run to its full 15 s timeout. The card, score
-        // and saving still wait for `noiseLoading` / progress, which only the
-        // final commit clears.
-        commitResults((prev) => ({ ...prev, noiseLevel: level }))
-
-        let airportName: string | null = null
-        let airportCode: string | null = null
-        try {
-          const metersPerMile = 1609.34
-          const radiusDeg = (15 * metersPerMile) / 111320
-          const bbox = `${lat - radiusDeg},${lng - radiusDeg * 1.5},${lat + radiusDeg},${lng + radiusDeg * 1.5}`
-          const query = `[out:json][timeout:15];(
-            node["aeroway"="aerodrome"](${bbox});
-            way["aeroway"="aerodrome"](${bbox});
-            relation["aeroway"="aerodrome"](${bbox});
-          );out body center;`
-          const data = await fetchOverpass(query, {
-            timeoutMs: 15000,
-            signal: timedSignal(15000),
-            label: 'nearest-airport',
-          })
-          if (data) {
-            const location = L.latLng(lat, lng)
-            let minDist = Infinity
-            for (const el of data.elements || []) {
-              const elLat = el.lat ?? el.center?.lat
-              const elLon = el.lon ?? el.center?.lon
-              if (elLat == null || elLon == null) continue
-              const dist = location.distanceTo(L.latLng(elLat, elLon))
-              if (dist < minDist) {
-                minDist = dist
-                airportName = el.tags?.name || el.tags?.official_name || 'Unknown Airport'
-                airportCode = el.tags?.iata || el.tags?.['iata:code'] || el.tags?.ref || null
-              }
-            }
-          }
-        } catch {
-          // Airport metadata is optional; the contour result is still valid.
-        }
-
         signal.throwIfAborted()
         finishTiming('success', { matched: true })
-        return { level, airport: airportName, code: airportCode }
+        return { level: band.dbMin }
       } catch (err) {
         finishTiming(signal.aborted ? 'cancelled' : 'error')
         throw err
       }
+    }
+
+    // The airport name shown in the noise card's detail line is a separate,
+    // optional lookup through a public Overpass mirror that can run to its full
+    // 15 s timeout. It must never hold up the card, the score or the rest of the
+    // report, so it's fired after the contour result is committed and merged in
+    // whenever (or if ever) it lands. `noiseAirportForCache` carries it into the
+    // analysis cache write when that happens first; otherwise the cache entry is
+    // patched in place.
+    let noiseAirportForCache: { name: string; code: string | null } | null = null
+    const lookupNoiseAirport = (noiseLevel: number) => {
+      void fetchNearestAirport({ lat, lng }, signal).then((airport) => {
+        if (!airport || !isLatestRun()) return
+        noiseAirportForCache = airport
+        commitResults((prev) => ({ ...prev, noiseAirport: airport.name, noiseAirportCode: airport.code }))
+        patchAnalysisCacheNoise(lat, lng, {
+          noiseLevel,
+          noiseAirport: airport.name,
+          noiseAirportCode: airport.code,
+        })
+      })
     }
 
     // Cache hit: hand back the previously-computed report instantly and skip
@@ -2404,18 +2386,15 @@ function MapPage() {
         fetchNoiseAnalysis().then((noise) => {
           if (!isLatestRun()) return
           const noiseLevel = noise?.level ?? null
-          const noiseAirport = noise?.airport ?? null
-          const noiseAirportCode = noise?.code ?? null
           commitResults((prev) => ({
             ...prev,
             noiseLevel,
-            noiseAirport,
-            noiseAirportCode,
             noiseLoading: false,
             noiseError: false,
           }))
           markCachedDone('noise')
-          patchAnalysisCacheNoise(lat, lng, { noiseLevel, noiseAirport, noiseAirportCode })
+          patchAnalysisCacheNoise(lat, lng, { noiseLevel, noiseAirport: null, noiseAirportCode: null })
+          if (noise) lookupNoiseAirport(noise.level)
         }).catch((err) => {
           dbg('analysis', 'Noise failed (cache-hit path):', err)
           if (!isLatestRun()) return
@@ -2632,7 +2611,8 @@ function MapPage() {
     // individually resolves (see the commit chains below the IIFEs), so each
     // report tile flips to its real value as its check lands — never showing a
     // resolved-but-not-yet-committed state.
-    // Check noise via PMTiles vector query, then find nearest airport
+    // Check noise via PMTiles vector query. The nearest-airport name is looked up
+    // separately once the contour is committed (see lookupNoiseAirport).
     const noiseP = fetchNoiseAnalysis()
 
     // Check Superfund sites within SUPERFUND_ANALYSIS_RADIUS_MI miles
@@ -2842,12 +2822,11 @@ function MapPage() {
       commitResults((prev) => ({
         ...prev,
         noiseLevel: r?.level ?? null,
-        noiseAirport: r?.airport ?? null,
-        noiseAirportCode: r?.code ?? null,
         noiseLoading: false,
         noiseError: false,
       }))
       markDone('noise')
+      if (r) lookupNoiseAirport(r.level)
     }).catch((err) => {
       dbg('analysis', 'Noise failed:', err)
       if (!isLatestRun()) return
@@ -2916,8 +2895,6 @@ function MapPage() {
     const noiseData = noiseResult.status === 'fulfilled' ? noiseResult.value : null
     const noiseError = noiseResult.status === 'rejected'
     const noiseLevel = noiseData?.level ?? null
-    const noiseAirport = noiseData?.airport ?? null
-    const noiseAirportCode = noiseData?.code ?? null
     const superfunds = superfundResult.status === 'fulfilled' ? superfundResult.value : []
     const dataCenters = dataCenterResult.status === 'fulfilled' ? dataCenterResult.value : []
     const nearestER = erResult.status === 'fulfilled' ? erResult.value : null
@@ -3061,7 +3038,13 @@ function MapPage() {
         && erResult.status === 'fulfilled'
       if (baseResultsAreCacheable) {
         writeAnalysisCache(lat, lng, {
-          ...(noiseError ? {} : { noiseLevel, noiseAirport, noiseAirportCode }),
+          // The airport name resolves on its own schedule (see lookupNoiseAirport):
+          // include it if it already landed, otherwise its patch fills it in.
+          ...(noiseError ? {} : {
+            noiseLevel,
+            noiseAirport: noiseAirportForCache?.name ?? null,
+            noiseAirportCode: noiseAirportForCache?.code ?? null,
+          }),
           superfunds,
           costco: data.nearest,
           costcoNearby: data.nearby,
