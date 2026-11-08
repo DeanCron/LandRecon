@@ -16,11 +16,11 @@ import type { AnalysisDetail, AnalysisResults } from '../map/analysisTypes'
 import { FactorEvidence } from './FactorEvidence'
 
 const GRADE_DESCRIPTIONS: Record<string, string> = {
-  A: 'This location has minimal environmental or infrastructure concerns. All categories show favorable conditions, making it well-suited for residential or commercial use without significant risk factors.',
-  B: 'This location is generally favorable with only minor concerns in one or two categories. Any flagged issues are moderate and unlikely to significantly impact quality of life or property value.',
-  C: 'This location has a mix of favorable and concerning factors. One or more categories show moderate issues that warrant further investigation before making a decision.',
-  D: 'This location has notable concerns across multiple categories. Several environmental or infrastructure factors may negatively affect quality of life, property value, or health.',
-  F: 'This location has significant concerns across most categories. Multiple high-severity issues were detected that could substantially impact livability, safety, or long-term value.',
+  A: 'Based on the data we could check, this location shows few environmental or infrastructure concerns. This is a screening result, not a guarantee. Verify on site and with local records.',
+  B: 'Based on the data we could check, this location looks generally favorable with minor concerns in one or two categories. Verify flagged items before deciding.',
+  C: 'Based on the data we could check, this location has a mix of favorable and concerning factors. Investigate the flagged categories before making a decision.',
+  D: 'Based on the data we could check, this location has notable concerns across multiple categories that may affect quality of life, property value, or health. Investigate before proceeding.',
+  F: 'Based on the data we could check, this location has significant concerns across most categories. Multiple high-severity issues were detected. Investigate thoroughly before proceeding.',
 }
 
 const SCORE_EXPLANATIONS: Record<string, Record<'clear' | 'warning' | 'danger', string>> = {

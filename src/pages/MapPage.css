@@ -1814,6 +1814,12 @@
   color: var(--color-text-muted);
 }
 
+.analysis-score-label .analysis-score-quality {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.72rem;
+}
+
 .analysis-score-track {
   height: 6px;
   border-radius: 999px;
@@ -2396,6 +2402,12 @@
 
 .analysis-item.clickable:hover .analysis-chevron {
   color: var(--color-text);
+}
+
+.analysis-item.clickable:focus-visible,
+.analysis-score-bar[role="button"]:focus-visible {
+  outline: 3px solid var(--color-primary);
+  outline-offset: -3px;
 }
 
 /* Inline expansion panel */
