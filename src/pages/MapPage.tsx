@@ -1019,8 +1019,7 @@ function MapPage() {
   const compareDialogRef = useModalDialog(compareOpen, () => setCompareOpen(false))
 
   // Mobile bottom sheet drag state
-
-  // Mobile bottom sheet drag state drag state  const sheetRef = useRef<HTMLElement>(null)
+  const sheetRef = useRef<HTMLElement>(null)
   const sheetDragRef = useRef<{ startY: number; startH: number } | null>(null)
   const [sheetHeight, setSheetHeight] = useState<number | null>(null)
   const SHEET_SNAP_PEEK = 15  // vh
