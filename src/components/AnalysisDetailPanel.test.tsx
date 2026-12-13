@@ -26,7 +26,6 @@ function renderNoisePanel(noiseLevel: number | null): string {
       commuteLoading={false}
       commuteResult={null}
       setAnalysisDetail={noop}
-      setShowScoreBreakdown={noop}
       setWorkAddressDraft={noop}
       setWorkAddressInputError={noop}
       setWorkAddressEditing={noop}

@@ -80,7 +80,8 @@ import {
   writeSavedAnalyses,
   savedAnalysisState,
 } from '../map/savedAnalyses'
-import { useAddressSuggestions, formatTomTomAddress, type TomTomSuggestion } from '../hooks/useAddressSuggestions'
+import { useAddressSuggestions } from '../hooks/useAddressSuggestions'
+import { addressSuggestionLines, formatTomTomAddress, type TomTomSuggestion } from '../utils/addressSuggestions'
 import { ShareModal } from '../components/ShareModal'
 import { useDevTodos } from '../hooks/useDevTodos'
 import { DevTodosModal } from '../components/DevTodosModal'
@@ -199,16 +200,13 @@ import {
   costcoSeverity,
   noiseSeverity,
   superfundSeverity,
-  dataCenterSeverity,
-  crowdMagnetsSeverity,
+  getTopScoreDrivers,
+  type SeverityLevel,
   erSeverity,
   computeLocationGrade,
 } from '../map/scoring'
 import { addLoadedRegion, isRegionLoaded, type LoadedRegions } from '../map/loadedRegions'
 import { escapeHtml, safeHttpUrl } from '../utils/html'
-import { fetchStaticMapDataUrl } from '../map/staticMap'
-import { buildReconPdfDocDefinition, reconPdfFilename } from '../map/reconPdf'
-import { downloadReconPdf } from '../map/pdfExport'
 import { addBaseLayer, parseBaseMapId, type BaseMapId } from '../map/baseLayer'
 import { patchTooltipClickBehavior } from '../map/tooltipFix'
 import { loadAirportNoiseModule } from '../noise/loadAirportNoise'
@@ -220,7 +218,6 @@ import {
 } from '../map/analysisConfig'
 import type { AnalysisDetail, AnalysisResults } from '../map/analysisTypes'
 import { NPL_STATUS_INFO } from '../map/analysisPresentation'
-import { qualitySummaryText } from '../map/evidence'
 
 // Enforce one consistent map-marker interaction on every device: hover shows
 // the simple tooltip (desktop only) and a click/tap opens the detailed popup.
@@ -900,7 +897,7 @@ function MapPage() {
   const [activeBaseMap, setActiveBaseMap] = useState<BaseMapId>(
     () => parseBaseMapId(searchParams.get('base')) ?? 'street',
   )
-  const [analysisResults, setAnalysisResults] = useState<AnalysisResults>({ loading: true, noiseLevel: null, noiseAirport: null, noiseAirportCode: null, noiseLoading: true, noiseError: false, superfunds: [], costco: null, costcoNearby: [], costcoNearestBeyond: null, costcoError: false, costcoLoading: true, dataCenters: [], nearestER: null, erError: false, crowdMagnets: [], crowdError: false, nearestRailroad: null, railroadError: false, broadband: null, broadbandLoading: true, floodZone: null, floodError: false, floodLoading: true, wildfireHazard: null, wildfireError: false, wildfireLoading: true, seismicHazard: null, seismicError: false, seismicLoading: true, tornadoHazard: null, tornadoError: false, tornadoLoading: true })
+  const [analysisResults, setAnalysisResults] = useState<AnalysisResults>({ loading: true, noiseLevel: null, noiseAirport: null, noiseAirportCode: null, noiseLoading: true, noiseError: false, superfunds: [], superfundError: false, costco: null, costcoNearby: [], costcoNearestBeyond: null, costcoError: false, costcoLoading: true, dataCenters: [], dataCenterError: false, nearestER: null, erError: false, crowdMagnets: [], crowdError: false, nearestRailroad: null, railroadError: false, broadband: null, broadbandLoading: true, floodZone: null, floodError: false, floodLoading: true, wildfireHazard: null, wildfireError: false, wildfireLoading: true, seismicHazard: null, seismicError: false, seismicLoading: true, tornadoHazard: null, tornadoError: false, tornadoLoading: true })
   const [analysisProgress, setAnalysisProgress] = useState<Record<string, 'pending' | 'done'>>({})
   const analysisDoneCount = ANALYSIS_CHECKS.reduce(
     (count, key) => count + (analysisProgress[key] === 'done' ? 1 : 0),
@@ -963,7 +960,6 @@ function MapPage() {
     navigate(`/map${query ? `?${query}` : ''}`, { state: savedAnalysisState(saved) })
     setLocationAttempt((attempt) => attempt + 1)
   }, [searchParams, navigate, cancelLocate])
-  const [showScoreBreakdown, setShowScoreBreakdown] = useState(false)
   const [showClearLayers, setShowClearLayers] = useState(false)
 
   const saveCurrentAnalysis = useCallback(() => {
@@ -1173,13 +1169,11 @@ function MapPage() {
   } = useDevTodos(devTodosOpen)
   const [debugEnabled, setDebugEnabled] = useState(() => getExpFlag('LR_DEBUG', false))
   const [baseMapSwitcherEnabled, setBaseMapSwitcherEnabled] = useState(() => getExpFlag('lr_exp_basemap', false))
-  // Bumped to remount the GuidedTour and replay it from step 1.
-  const [tourReplayKey, setTourReplayKey] = useState(0)
+  const [tourOpen, setTourOpen] = useState(false)
 
   const replayTour = () => {
-    try { localStorage.removeItem('lr_tour_done') } catch { /* ignore */ }
     setExpMenuOpen(false)
-    setTourReplayKey((k) => k + 1)
+    setTourOpen(true)
   }
 
   const toggleExpFlag = (key: string, current: boolean, setter: (v: boolean) => void) => {
@@ -1202,8 +1196,8 @@ function MapPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      // Compare/About dialogs own Escape via useModalDialog.
-      if (compareOpen || showAbout) return
+      // These dialogs own Escape via useModalDialog.
+      if (compareOpen || showAbout || tourOpen) return
       if (devTodosOpen) {
         setDevTodosOpen(false)
         return
@@ -1213,9 +1207,7 @@ function MapPage() {
         return
       }
       if (analysisDetail) {
-        const wasScore = analysisDetail === 'score'
         setAnalysisDetail(null)
-        if (wasScore) setShowScoreBreakdown(false)
         return
       }
       if (expMenuOpen) {
@@ -1233,7 +1225,7 @@ function MapPage() {
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [shareModalOpen, analysisDetail, expMenuOpen, layerPanelOpen, analysisPanelOpen, devTodosOpen, compareOpen, showAbout])
+  }, [shareModalOpen, analysisDetail, expMenuOpen, layerPanelOpen, analysisPanelOpen, devTodosOpen, compareOpen, showAbout, tourOpen])
 
   // Show FAB tooltip hints once on mobile, dismiss on first tap
   const buildShareUrl = useCallback((): string => {
@@ -1281,14 +1273,10 @@ function MapPage() {
     setGeneratingPdf(true)
     setPdfError(null)
     try {
+      const { exportReconReport } = await import('../map/pdfExport')
       const grade = computeLocationGrade(analysisResults)
       const loc = targetLocationRef.current
-      const mapDataUrl = loc
-        ? await fetchStaticMapDataUrl({ lat: loc.lat, lng: loc.lng, key: GOOGLE_MAPS_KEY })
-        : null
-      const now = new Date()
-      const doc = buildReconPdfDocDefinition({ address, date: now, grade, mapDataUrl, gps: gpsTarget ?? undefined })
-      await downloadReconPdf(doc, reconPdfFilename(address, now))
+      await exportReconReport({ address, grade, gps: gpsTarget ?? undefined }, loc ? { ...loc, key: GOOGLE_MAPS_KEY } : null)
       trackEvent('report_pdf_download', { grade: grade.letter })
     } catch (err) {
       dbg('analysis', `PDF export failed: ${String(err)}`)
@@ -2294,6 +2282,7 @@ function MapPage() {
         noiseError: false,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         superfunds: cached.superfunds as any,
+        superfundError: false,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         costco: cached.costco as any,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -2304,6 +2293,7 @@ function MapPage() {
         costcoLoading: false,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         dataCenters: cached.dataCenters as any,
+        dataCenterError: false,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         nearestER: cached.nearestER as any,
         erError: cached.erError,
@@ -2490,7 +2480,7 @@ function MapPage() {
       return
     }
 
-    setAnalysisResults({ loading: true, noiseLevel: null, noiseAirport: null, noiseAirportCode: null, noiseLoading: true, noiseError: false, superfunds: [], costco: null, costcoNearby: [], costcoNearestBeyond: null, costcoError: false, costcoLoading: true, dataCenters: [], nearestER: null, erError: false, crowdMagnets: [], crowdError: false, nearestRailroad: null, railroadError: false, broadband: null, broadbandLoading: true, floodZone: null, floodError: false, floodLoading: true, wildfireHazard: null, wildfireError: false, wildfireLoading: true, seismicHazard: null, seismicError: false, seismicLoading: true, tornadoHazard: null, tornadoError: false, tornadoLoading: true })
+    setAnalysisResults({ loading: true, noiseLevel: null, noiseAirport: null, noiseAirportCode: null, noiseLoading: true, noiseError: false, superfunds: [], superfundError: false, costco: null, costcoNearby: [], costcoNearestBeyond: null, costcoError: false, costcoLoading: true, dataCenters: [], dataCenterError: false, nearestER: null, erError: false, crowdMagnets: [], crowdError: false, nearestRailroad: null, railroadError: false, broadband: null, broadbandLoading: true, floodZone: null, floodError: false, floodLoading: true, wildfireHazard: null, wildfireError: false, wildfireLoading: true, seismicHazard: null, seismicError: false, seismicLoading: true, tornadoHazard: null, tornadoError: false, tornadoLoading: true })
 
     const progress: Record<string, 'pending' | 'done'> = {}
     for (const c of ANALYSIS_CHECKS) progress[c] = 'pending'
@@ -2587,8 +2577,9 @@ function MapPage() {
         if (!res.ok) throw new Error(`Superfund query failed: HTTP ${res.status}`)
         const data = await res.json()
         assertNoApiErrorPayload(data)
+        if (!Array.isArray(data.features)) throw new Error('Superfund query returned an invalid response')
         const results: { name: string; distanceMi: number; status: string; statusCode: string; city: string; epaId: string; url: string; lat: number; lng: number }[] = []
-        for (const feat of data.features || []) {
+        for (const feat of data.features) {
           const centroid = feat.centroid || feat.geometry
           if (!centroid) continue
           const cLat = centroid.y ?? centroid.coordinates?.[1]
@@ -2792,20 +2783,22 @@ function MapPage() {
     })
     superfundP.then((r) => {
       if (!isLatestRun()) return
-      commitResults((prev) => ({ ...prev, superfunds: r }))
+      commitResults((prev) => ({ ...prev, superfunds: r, superfundError: false }))
       markDone('superfund')
-    }).catch(() => {
+    }).catch((err) => {
+      dbg('analysis', 'Superfund failed:', err)
       if (!isLatestRun()) return
-      commitResults((prev) => ({ ...prev, superfunds: [] }))
+      commitResults((prev) => ({ ...prev, superfunds: [], superfundError: true }))
       markDone('superfund', true)
     })
     dataCenterP.then((r) => {
       if (!isLatestRun()) return
-      commitResults((prev) => ({ ...prev, dataCenters: r }))
+      commitResults((prev) => ({ ...prev, dataCenters: r, dataCenterError: false }))
       markDone('datacenters')
-    }).catch(() => {
+    }).catch((err) => {
+      dbg('analysis', 'Data centers failed:', err)
       if (!isLatestRun()) return
-      commitResults((prev) => ({ ...prev, dataCenters: [] }))
+      commitResults((prev) => ({ ...prev, dataCenters: [], dataCenterError: true }))
       markDone('datacenters', true)
     })
     erP.then((r) => {
@@ -5721,7 +5714,9 @@ function MapPage() {
               </button>
               {showAddressSuggestions && (
                 <ul className="header-address-suggestions">
-                  {addressSuggestions.map((s, i) => (
+                  {addressSuggestions.map((s, i) => {
+                    const { primary, secondary } = addressSuggestionLines(s)
+                    return (
                     <li
                       key={s.id}
                       className={`header-address-suggestion ${i === activeSuggestionIndex ? 'active' : ''}`}
@@ -5732,9 +5727,13 @@ function MapPage() {
                         <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
                         <circle cx="12" cy="10" r="3" />
                       </svg>
-                      {formatTomTomAddress(s)}
+                      <span className="address-suggestion-label">
+                        <strong>{primary}</strong>
+                        {secondary && <span>{secondary}</span>}
+                      </span>
                     </li>
-                  ))}
+                    )
+                  })}
                 </ul>
               )}
             </div>
@@ -6691,104 +6690,7 @@ function MapPage() {
         </div>
         <div className="analysis-header">
           <h2>Recon Report</h2>
-          <div className="analysis-header-actions">
-            <button
-              className="analysis-action-btn"
-              onClick={() => setShowAbout(true)}
-              title="About LandRecon"
-              aria-label="About LandRecon"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="10" />
-                <line x1="12" y1="16" x2="12" y2="12" />
-                <line x1="12" y1="8" x2="12.01" y2="8" />
-              </svg>
-            </button>
-            <button
-              className="analysis-action-btn"
-              onClick={() => {
-                const loc = targetLocationRef.current
-                dbg('analysis', 'Re-analyze requested from toolbar')
-                if (loc) runLocationAnalysis(loc.lat, loc.lng, { force: true })
-              }}
-              disabled={status !== 'ready' || analysisResults.loading}
-              title="Re-analyze this location"
-              aria-label="Re-analyze"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <polyline points="23 4 23 10 17 10" />
-                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-              </svg>
-            </button>
-            <button
-              className="analysis-action-btn"
-              onClick={handleShare}
-              disabled={status !== 'ready'}
-              title="Share this view as a short link"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="18" cy="5" r="3" />
-                <circle cx="6" cy="12" r="3" />
-                <circle cx="18" cy="19" r="3" />
-                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
-                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
-              </svg>
-            </button>
-            <button
-              className="analysis-action-btn"
-              onClick={() => window.print()}
-              disabled={analysisResults.loading}
-              title="Print / export summary"
-              aria-label="Print"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <polyline points="6 9 6 2 18 2 18 9" />
-                <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
-                <rect x="6" y="14" width="12" height="8" />
-              </svg>
-            </button>
-            <button
-              className="analysis-action-btn"
-              onClick={handleDownloadPdf}
-              disabled={analysisResults.loading || generatingPdf}
-              title="Download PDF report"
-              aria-label="Download PDF report"
-            >
-              {generatingPdf ? (
-                <span className="analysis-action-spinner" aria-hidden="true" />
-              ) : (
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="7 10 12 15 17 10" />
-                  <line x1="12" y1="15" x2="12" y2="3" />
-                </svg>
-              )}
-            </button>
-            <button
-              className="analysis-action-btn analysis-save-btn"
-              onClick={saveCurrentAnalysis}
-              disabled={!canSaveAnalysis(analysisResults, analysisComplete)}
-              title="Save for comparison"
-              aria-label="Save for comparison"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-                <polyline points="17 21 17 13 7 13 7 21" />
-                <polyline points="7 3 7 8 15 8" />
-              </svg>
-            </button>
-            <button
-              className="analysis-close"
-              onClick={() => setAnalysisPanelOpen(false)}
-              aria-label="Close analysis"
-            >×</button>
-          </div>
-          {pdfError && (
-            <div className="analysis-pdf-error" role="alert">
-              <span>{pdfError}</span>
-              <button type="button" onClick={() => setPdfError(null)} aria-label="Dismiss">×</button>
-            </div>
-          )}
+          <button type="button" className="analysis-close" onClick={() => setAnalysisPanelOpen(false)} aria-label="Close analysis">×</button>
         </div>
         {gpsTarget && (
           <div className="analysis-location-context">
@@ -6799,38 +6701,82 @@ function MapPage() {
         )}
         {!analysisResults.loading && (() => {
           const grade = computeLocationGrade(analysisResults)
+          const expanded = analysisDetail === 'score'
+          const pending = getPendingSavedAnalysisFactors(analysisResults, analysisProgress)
+          const drivers = getTopScoreDrivers(grade, pending)
+          const unavailable = grade.quality.unavailableCount
           return (
-            <>
-              <div
-                className="analysis-score-bar"
-                {...disclosureProps({
-                  expanded: showScoreBreakdown,
-                  onToggle: () => {
-                    if (!showScoreBreakdown) trackEvent('score_breakdown_open', { grade: grade.letter })
-                    setShowScoreBreakdown(!showScoreBreakdown)
-                    setAnalysisDetail(showScoreBreakdown ? null : 'score')
-                  },
-                })}
-                style={{ cursor: 'pointer' }}
-                title="Show score breakdown"
-              >
-                <div className={`analysis-chevron${showScoreBreakdown ? ' expanded' : ''}`}>‹</div>
+            <div className="analysis-score-bar">
+              <p className="analysis-score-coverage">
+                {!analysisComplete || pending.length > 0
+                  ? 'Checks still in progress. The score may change.'
+                  : unavailable > 0
+                    ? `${unavailable} of ${ANALYSIS_CHECKS.length} checks lack data. Verify these before relying on the score.`
+                    : `Data available for all ${ANALYSIS_CHECKS.length} checks.`}
+              </p>
+              <div className="analysis-score-heading">
                 <div className="analysis-grade" style={{ '--grade-color': grade.color } as React.CSSProperties}>{grade.letter}</div>
                 <div className="analysis-score-label">
                   <strong>Location Score</strong>
-                  <span>{grade.letter === 'A' ? 'Excellent' : grade.letter === 'B' ? 'Good' : grade.letter === 'C' ? 'Fair' : grade.letter === 'D' ? 'Poor' : 'Critical'} — {Math.round(grade.pct * 100)}%</span>
-                  <div className="analysis-score-track" aria-hidden="true">
-                    <span style={{ width: `${Math.round(grade.pct * 100)}%` }} />
-                  </div>
-                  <span className="analysis-score-quality">Data: {qualitySummaryText(grade.quality)}</span>
+                  <span>{Math.round(grade.pct * 100)}% · Screening result</span>
                 </div>
               </div>
-            </>
+              {drivers.length > 0 && (
+                <p className="analysis-score-drivers">
+                  <strong>Biggest findings lowering the score:</strong> {drivers.map((item) => item.label).join(' and ')}
+                </p>
+              )}
+              <button
+                type="button"
+                className="analysis-score-disclosure"
+                aria-expanded={expanded}
+                onClick={() => {
+                  if (!expanded) trackEvent('score_breakdown_open', { grade: grade.letter })
+                  setAnalysisDetail(expanded ? null : 'score')
+                }}
+              >
+                How this score is calculated
+                <span className={`analysis-chevron${expanded ? ' expanded' : ''}`} aria-hidden="true">‹</span>
+              </button>
+            </div>
           )
         })()}
+        {!analysisResults.loading && (
+          <div className="analysis-report-tools">
+            <div className="analysis-report-actions">
+              <button type="button" className="analysis-action-btn analysis-save-btn" onClick={saveCurrentAnalysis}
+                disabled={!canSaveAnalysis(analysisResults, analysisComplete)}>Save for comparison</button>
+              <details className="analysis-action-group">
+                <summary>Export &amp; share</summary>
+                <button type="button" className="analysis-action-btn" onClick={handleShare}>Share link</button>
+                <button type="button" className="analysis-action-btn" onClick={handleDownloadPdf} disabled={generatingPdf}>
+                  {generatingPdf ? 'Preparing PDF…' : 'Download PDF report'}
+                </button>
+                <button type="button" className="analysis-action-btn" onClick={() => window.print()}>Print report</button>
+              </details>
+              <details className="analysis-action-group">
+                <summary>More</summary>
+                <button type="button" className="analysis-action-btn" onClick={() => {
+                  const loc = targetLocationRef.current
+                  if (loc) runLocationAnalysis(loc.lat, loc.lng, { force: true })
+                }}>Re-analyze</button>
+                <button type="button" className="analysis-action-btn" onClick={() => setShowAbout(true)}>About LandRecon</button>
+                <button type="button" className="analysis-action-btn" onClick={replayTour}>Take a quick tour</button>
+              </details>
+            </div>
+            {pdfError && (
+              <div className="analysis-pdf-error" role="alert">
+                <span>{pdfError}</span>
+                <button type="button" onClick={() => setPdfError(null)} aria-label="Dismiss">×</button>
+              </div>
+            )}
+          </div>
+        )}
         {!analysisResults.loading && (() => {
           const failed: string[] = []
           if (analysisResults.noiseError) failed.push('Airport noise')
+          if (analysisResults.superfundError) failed.push('Superfund sites')
+          if (analysisResults.dataCenterError) failed.push('Data centers')
           if (analysisResults.costcoError) failed.push('Costco')
           if (analysisResults.erError) failed.push('Emergency room')
           if (analysisResults.crowdError) failed.push('Crowd magnets')
@@ -6911,7 +6857,7 @@ function MapPage() {
               <h3>What we analyze</h3>
               <ul>
                 <li>✈️ <strong>Airport Noise</strong> — FAA noise contour data mapped to your address</li>
-                <li>☢️ <strong>Superfund Sites</strong> — EPA hazardous waste sites within 5 miles</li>
+                <li>☢️ <strong>Superfund Sites</strong> — EPA-listed sites within {SUPERFUND_ANALYSIS_RADIUS_MI} miles; proximity does not measure exposure</li>
                 <li>🛒 <strong>Retail Proximity</strong> — Distance to the nearest Costco (a surprisingly strong quality-of-life indicator)</li>
                 <li>🏢 <strong>Data Centers</strong> — Nearby facilities that may bring noise, traffic, or infrastructure strain</li>
                 <li>🏥 <strong>Emergency Rooms</strong> — Distance to the nearest hospital emergency department</li>
@@ -6934,8 +6880,8 @@ function MapPage() {
               </ul>
               <p>
                 Each category is evaluated and assigned a concern level. Tier weights are combined into
-                an overall letter grade (A through F) so you can compare locations at a glance. Click
-                the score bar for a full breakdown of how each factor contributed.
+                an overall letter grade (A through F) so you can compare locations at a glance. Select
+                “How this score is calculated” for a breakdown of how each factor contributed.
               </p>
               <p className="about-disclaimer">
                 LandRecon is provided for informational purposes only. Data may not be complete or current.
@@ -6953,10 +6899,7 @@ function MapPage() {
                 <strong>Couldn't load analysis details</strong>
                 <button
                   className="analysis-popout-close"
-                  onClick={() => {
-                    if (analysisDetail === 'score') setShowScoreBreakdown(false)
-                    setAnalysisDetail(null)
-                  }}
+                  onClick={() => setAnalysisDetail(null)}
                   aria-label="Close detail"
                 >
                   ×
@@ -6981,6 +6924,7 @@ function MapPage() {
             <AnalysisDetailPanel
               analysisDetail={analysisDetail}
               analysisResults={analysisResults}
+              pendingFactors={getPendingSavedAnalysisFactors(analysisResults, analysisProgress)}
               address={address}
               workAddress={workAddress}
               workAddressEditing={workAddressEditing}
@@ -6990,7 +6934,6 @@ function MapPage() {
               commuteLoading={commuteLoading}
               commuteResult={commuteResult}
               setAnalysisDetail={setAnalysisDetail}
-              setShowScoreBreakdown={setShowScoreBreakdown}
               setWorkAddressDraft={setWorkAddressDraft}
               setWorkAddressInputError={setWorkAddressInputError}
               setWorkAddressEditing={setWorkAddressEditing}
@@ -7028,28 +6971,15 @@ function MapPage() {
         />
       )}
 
-      {status === 'ready' && (
+      {reportReady && tourOpen && (
         <Suspense fallback={null}>
           <GuidedTour
-          key={tourReplayKey}
-          storageKey="lr_tour_done"
-          forceShow={tourReplayKey > 0}
-          delay={tourReplayKey > 0 ? 100 : 2000}
+          onComplete={() => {
+            setTourOpen(false)
+            setLayerPanelOpen(false)
+            setAnalysisPanelOpen(true)
+          }}
           steps={[
-            {
-              selector: '.header-address-wrapper',
-              title: '📍 Change Address',
-              content: 'Click here to search a different U.S. address. Start typing and pick from the suggestions to instantly analyze a new location.',
-              position: 'bottom',
-              beforeShow: () => { setLayerPanelOpen(false); setAnalysisPanelOpen(false) },
-            },
-            {
-              selector: '.layer-panel',
-              title: '🗺️ Map Layers',
-              content: 'Toggle map layers on and off — now organized into collapsible groups: Natural hazards (wildfire, seismic, tornado), Water & flooding, Contamination, plus getting around, day-to-day, livability, and more. On desktop, open it any time from the "Map Layers" chip at the top-left.',
-              position: 'right',
-              beforeShow: () => { setLayerPanelOpen(true); setAnalysisPanelOpen(false) },
-            },
             {
               selector: '.analysis-panel',
               title: '📊 Recon Report',
@@ -7058,18 +6988,11 @@ function MapPage() {
               beforeShow: () => { setAnalysisPanelOpen(true); setLayerPanelOpen(false); setSheetHeight(null) },
             },
             {
-              selector: '.analysis-score-bar',
-              title: '🏆 Location Score',
-              content: 'Your overall location grade based on all categories combined. Click it to see a full breakdown explaining how each factor contributed to the score.',
-              position: 'left',
-              beforeShow: () => { setAnalysisPanelOpen(true); setLayerPanelOpen(false) },
-            },
-            {
-              selector: '.analysis-card',
-              title: '🔍 Category Details',
-              content: 'Click any category card to open a detailed flyout to the left with findings, recommendations, and links. The chevron indicates it\'s expandable.',
-              position: 'left',
-              beforeShow: () => { setAnalysisPanelOpen(true); setLayerPanelOpen(false) },
+              selector: '.layer-panel',
+              title: '🗺️ Map Layers',
+              content: 'Turn on a map layer to see where a finding is in relation to the address.',
+              position: 'right',
+              beforeShow: () => { setLayerPanelOpen(true); setAnalysisPanelOpen(false) },
             },
             {
               selector: '.analysis-save-btn',
@@ -7077,17 +7000,6 @@ function MapPage() {
               content: 'Save this location to stack it up against others. Saved spots show up in a Compare pill at the bottom of the map — open it to see every location ranked side-by-side by Recon score, highest first.',
               position: 'left',
               beforeShow: () => { setAnalysisPanelOpen(true); setLayerPanelOpen(false) },
-            },
-            {
-              selector: '.map-container',
-              title: '🌍 Interactive Map',
-              content: 'Explore the map freely — zoom, pan, and click on markers for more info. Layer data updates automatically as you navigate.',
-              position: 'top',
-              beforeShow: () => {
-                const isMobile = typeof window !== 'undefined' && window.matchMedia('(max-width: 768px)').matches
-                setLayerPanelOpen(false)
-                if (isMobile) setAnalysisPanelOpen(false)
-              },
             },
           ]}
         />
@@ -7132,7 +7044,7 @@ function AnalysisReportCardsInner({
   setShowClearLayers,
   retryCostco,
 }: AnalysisReportCardsProps) {
-            type CardDesc = { key: string; severity: string; node: React.ReactNode }
+            type CardDesc = { key: string; severity: SeverityLevel | 'pending' | 'unavailable' | 'nearby' | 'optional'; node: React.ReactNode }
             const cards: CardDesc[] = []
 
             {
@@ -7150,7 +7062,7 @@ function AnalysisReportCardsInner({
                   ? 'Airport noise data unavailable'
                   : analysisResults.noiseLevel
                     ? `~${analysisResults.noiseLevel} dB LAeq`
-                    : 'No airport noise detected'
+                    : 'Outside mapped airport noise contours'
               cards.push({ key: 'noise', severity, node: (
                 <div className={`analysis-card ${severity}`} key="noise">
                   <div
@@ -7172,7 +7084,7 @@ function AnalysisReportCardsInner({
 
             {
               const pSF = analysisProgress.superfund !== 'done'
-              const severity = pSF ? 'pending' : superfundSeverity(analysisResults.superfunds)
+              const severity = pSF ? 'pending' : analysisResults.superfundError ? 'unavailable' : superfundSeverity(analysisResults.superfunds)
               cards.push({ key: 'superfunds', severity, node: (
                 <div className={`analysis-card ${severity}`} key="superfunds">
                   <div
@@ -7184,9 +7096,11 @@ function AnalysisReportCardsInner({
                     <div className="analysis-icon">☢️</div>
                     <div className="analysis-detail">
                       <strong>Superfund Sites</strong>
-                      <p>{pSF ? 'Checking…' : (analysisResults.superfunds.length > 0
-                        ? `${analysisResults.superfunds.length} within ${SUPERFUND_ANALYSIS_RADIUS_MI} mi`
-                        : `No Superfund sites within ${SUPERFUND_ANALYSIS_RADIUS_MI} miles`)}</p>
+                      <p className="analysis-check-summary">{pSF ? 'Checking…' : analysisResults.superfundError
+                        ? 'Superfund data unavailable'
+                        : analysisResults.superfunds.length > 0
+                          ? `${analysisResults.superfunds.length} EPA-listed within ${SUPERFUND_ANALYSIS_RADIUS_MI} mi · Exposure not assessed`
+                          : `None listed within ${SUPERFUND_ANALYSIS_RADIUS_MI} mi`}</p>
                     </div>
                     {pSF && <div className="analysis-card-spinner" aria-hidden="true" />}
                   </div>
@@ -7196,7 +7110,7 @@ function AnalysisReportCardsInner({
 
             {
               const pER = analysisProgress.er !== 'done'
-              const severity = pER ? 'pending' : (analysisResults.nearestER ? (erSeverity(analysisResults.nearestER.distanceMi) === 'clear' || erSeverity(analysisResults.nearestER.distanceMi) === 'good' ? 'clear' : erSeverity(analysisResults.nearestER.distanceMi)) : 'danger')
+              const severity = pER ? 'pending' : analysisResults.erError ? 'unavailable' : erSeverity(analysisResults.nearestER?.distanceMi ?? null)
               cards.push({ key: 'er', severity, node: (
                 <div className={`analysis-card ${severity}`} key="er">
                   <div
@@ -7208,9 +7122,9 @@ function AnalysisReportCardsInner({
                     <div className="analysis-icon">🏥</div>
                     <div className="analysis-detail">
                       <strong>Emergency Room</strong>
-                      <p>{pER ? 'Checking…' : (analysisResults.nearestER
+                      <p>{pER ? 'Checking…' : analysisResults.erError ? 'ER search unavailable' : analysisResults.nearestER
                         ? `${analysisResults.nearestER.distanceMi} mi — ${analysisResults.nearestER.name}`
-                        : analysisResults.erError ? 'Search failed' : 'None found nearby')}</p>
+                        : `None found within ${ER_ANALYSIS_RADIUS_MI} mi`}</p>
                     </div>
                     {pER && <div className="analysis-card-spinner" aria-hidden="true" />}
                   </div>
@@ -7220,7 +7134,7 @@ function AnalysisReportCardsInner({
 
             {
               const pDC = analysisProgress.datacenters !== 'done'
-              const severity = pDC ? 'pending' : dataCenterSeverity(analysisResults.dataCenters.length)
+              const severity = pDC ? 'pending' : analysisResults.dataCenterError ? 'unavailable' : analysisResults.dataCenters.length ? 'nearby' : 'clear'
               cards.push({ key: 'datacenters', severity, node: (
                 <div className={`analysis-card ${severity}`} key="datacenters">
                   <div
@@ -7232,9 +7146,11 @@ function AnalysisReportCardsInner({
                     <div className="analysis-icon">🏢</div>
                     <div className="analysis-detail">
                       <strong>Data Centers</strong>
-                      <p>{pDC ? 'Checking…' : (analysisResults.dataCenters.length > 0
-                        ? `${analysisResults.dataCenters.length} within ${DATA_CENTER_ANALYSIS_RADIUS_MI} mi`
-                        : 'No data centers nearby')}</p>
+                      <p className="analysis-check-summary">{pDC ? 'Checking…' : analysisResults.dataCenterError
+                        ? 'Data center data unavailable'
+                        : analysisResults.dataCenters.length > 0
+                          ? `${analysisResults.dataCenters.length} listed within ${DATA_CENTER_ANALYSIS_RADIUS_MI} mi · Impacts not measured`
+                          : `None listed within ${DATA_CENTER_ANALYSIS_RADIUS_MI} mi`}</p>
                     </div>
                     {pDC && <div className="analysis-card-spinner" aria-hidden="true" />}
                   </div>
@@ -7247,8 +7163,8 @@ function AnalysisReportCardsInner({
               const severity = pCrowd
                 ? 'pending'
                 : analysisResults.crowdError
-                  ? 'clear'
-                  : crowdMagnetsSeverity(analysisResults.crowdMagnets.length)
+                  ? 'unavailable'
+                  : analysisResults.crowdMagnets.length ? 'nearby' : 'clear'
               const subtitle = pCrowd
                 ? 'Checking…'
                 : analysisResults.crowdError
@@ -7281,7 +7197,7 @@ function AnalysisReportCardsInner({
               const severity = pRailroad
                 ? 'pending'
                 : analysisResults.railroadError
-                  ? 'clear'
+                  ? 'unavailable'
                   : railroadSeverity(rr?.distanceMi ?? null)
               const subtitle = pRailroad
                 ? 'Checking…'
@@ -7315,7 +7231,7 @@ function AnalysisReportCardsInner({
               const severity = pFlood
                 ? 'pending'
                 : analysisResults.floodError
-                  ? 'clear'
+                  ? 'unavailable'
                   : fz
                     ? floodSeverity(fz.bucket as keyof typeof FLOOD_ZONE_COLORS)
                     : 'clear'
@@ -7325,7 +7241,7 @@ function AnalysisReportCardsInner({
                   ? 'Flood data unavailable'
                   : fz
                     ? FLOOD_ZONE_LABELS[fz.bucket]
-                    : 'Minimal flood hazard'
+                    : 'No mapped FEMA hazard found'
               cards.push({ key: 'flood', severity, node: (
                 <div className={`analysis-card ${severity}`} key="flood">
                   <div
@@ -7351,7 +7267,7 @@ function AnalysisReportCardsInner({
               const severity = pWildfire
                 ? 'pending'
                 : analysisResults.wildfireError
-                  ? 'clear'
+                  ? 'unavailable'
                   : wf
                     ? wildfireSeverity(wf.value)
                     : 'clear'
@@ -7387,7 +7303,7 @@ function AnalysisReportCardsInner({
               const severity = pSeismic
                 ? 'pending'
                 : analysisResults.seismicError
-                  ? 'clear'
+                  ? 'unavailable'
                   : sq
                     ? seismicSeverity(sq.value)
                     : 'clear'
@@ -7423,7 +7339,7 @@ function AnalysisReportCardsInner({
               const severity = pTornado
                 ? 'pending'
                 : analysisResults.tornadoError
-                  ? 'clear'
+                  ? 'unavailable'
                   : tn
                     ? tornadoSeverity(tn.value)
                     : 'clear'
@@ -7462,7 +7378,7 @@ function AnalysisReportCardsInner({
                 ? 'pending'
                 : summary
                   ? broadbandSeverity(summary.speedTier)
-                  : 'clear'
+                  : 'unavailable'
               const subtitle = bbLoading
                 ? 'Looking up FCC providers…'
                 : summary
@@ -7490,21 +7406,14 @@ function AnalysisReportCardsInner({
             }
 
             {
-              // Commute Time — opt-in check against a user-entered work address,
-              // not a fixed dataset. Lives right above Costco in the convenience
-              // tier. When no work address is set yet, the card surfaces in
-              // "Things to Consider" (severity 'unavailable') to prompt the user to
-              // add one via the detail popout, rather than showing a permanent
-              // spinner (which would reintroduce the progress-count mismatch bug
-              // fixed earlier — this card is deliberately excluded from the fixed
-              // analysisProgress check list for that reason).
+              // Commute is optional and isn't counted in the report's fixed checks.
               const severity = !workAddress
-                ? 'unavailable'
+                ? 'optional'
                 : commuteLoading
                   ? 'pending'
                   : commuteResult
                     ? commuteSeverity(commuteResult.liveMinutes)
-                    : 'clear'
+                    : 'unavailable'
               cards.push({ key: 'commute', severity, node: (
                 <div className={`analysis-card ${severity}`} key="commute">
                   <div
@@ -7524,7 +7433,7 @@ function AnalysisReportCardsInner({
                         ? `${formatCommuteMinutes(commuteResult.liveMinutes)} now · ${formatCommuteMinutes(commuteResult.typicalMinutes)} rush hour`
                         : commuteError
                         ? 'Couldn\'t calculate commute'
-                        : ''}</p>
+                        : 'Commute data unavailable'}</p>
                     </div>
                     {commuteLoading && <div className="analysis-card-spinner" aria-hidden="true" />}
                   </div>
@@ -7534,7 +7443,7 @@ function AnalysisReportCardsInner({
 
             {
               // Costco — convenience tier, lowest weight, lives at the bottom of the report
-              const severity = analysisResults.costcoLoading ? 'pending' : analysisResults.costco ? costcoSeverity(analysisResults.costco.distanceMi) : analysisResults.costcoError ? 'clear' : 'danger'
+              const severity = analysisResults.costcoLoading ? 'pending' : analysisResults.costcoError ? 'unavailable' : analysisResults.costco ? costcoSeverity(analysisResults.costco.distanceMi) : 'danger'
               cards.push({ key: 'costco', severity, node: (
                 <div className={`analysis-card ${severity}`} key="costco">
                   <div
@@ -7570,16 +7479,20 @@ function AnalysisReportCardsInner({
               ) })
             }
 
-            const isProblem = (s: string) => s === 'warning' || s === 'danger' || s === 'unavailable'
-            const problems = cards.filter((c) => isProblem(c.severity))
+            const findings = cards.filter((c) => c.severity === 'warning' || c.severity === 'danger' || c.severity === 'nearby')
+            const unavailable = cards.filter((c) => c.severity === 'unavailable')
             const pending = cards.filter((c) => c.severity === 'pending')
-            const cleared = cards.filter((c) => c.severity !== 'pending' && !isProblem(c.severity))
+            const cleared = cards.filter((c) => c.severity === 'clear' || c.severity === 'good')
 
             return (
               <>
-                {problems.length > 0 && <div className="analysis-group-head">Things to Consider</div>}
-                {problems.map((c) => c.node)}
+                {findings.length > 0 && <div className="analysis-group-head">Findings to review</div>}
+                {findings.map((c) => c.node)}
+                {unavailable.length > 0 && <div className="analysis-group-head">Data unavailable</div>}
+                {unavailable.map((c) => c.node)}
+                {pending.length > 0 && <div className="analysis-group-head">Checks in progress</div>}
                 {pending.map((c) => c.node)}
+                {cards.find((c) => c.severity === 'optional')?.node}
                 {cleared.length > 0 && (
                   <>
                     <button
@@ -7588,7 +7501,7 @@ function AnalysisReportCardsInner({
                       onClick={() => setShowClearLayers((v) => !v)}
                       aria-expanded={showClearLayers}
                     >
-                      <span>✓ {cleared.length} {cleared.length === 1 ? 'layer' : 'layers'} clear</span>
+                      <span>{cleared.length} {cleared.length === 1 ? 'check' : 'checks'} with no flags</span>
                       <span className={`analysis-chevron${showClearLayers ? ' expanded' : ''}`}>‹</span>
                     </button>
                     {showClearLayers && cleared.map((c) => c.node)}

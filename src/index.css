@@ -126,3 +126,18 @@ html {
   opacity: 1;
   transform: translate(-50%, 0);
 }
+
+.address-suggestion-label {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.address-suggestion-label strong {
+  color: var(--color-text);
+}
+
+.address-suggestion-label > span {
+  font-size: 0.82em;
+}
