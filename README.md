@@ -47,6 +47,10 @@ entrypoint.sh           # Launches og.mjs + dev-todos.mjs, execs nginx as PID 1
 
 ## Recon Report Evidence
 
+After an address or location is matched, the report opens with the matched
+location, check progress, and findings before the grade. Choose **View map**
+to see the map, then **Report** to return to the findings.
+
 For typed addresses, the report checks that the provider matched the street
 address and the supplied locality or ZIP before analyzing the point. If the
 match cannot be confirmed, edit the address or choose a search suggestion.

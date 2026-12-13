@@ -208,7 +208,7 @@ async function main() {
 // ────────────────────────────── interactions ──────────────────────────────
 
 // The HomePage and the MapPage header enter addresses differently:
-//   • HomePage: type + submit the "Explore" form → navigate('/map').
+//   • HomePage: type + submit the "Run neighborhood report" form → navigate('/map').
 //   • MapPage:  click the address chip to reveal the header input, type,
 //     then pick a suggestion → submitAddressChange() re-analyzes in place.
 async function enterAddress(page, text) {
@@ -219,7 +219,7 @@ async function enterAddress(page, text) {
     await input.fill('')
     await input.type(text, { delay: 50 })
     await sleep(700) // let the map chunk prefetch kick off
-    await input.press('Enter') // submits the "Explore" form → navigate('/map')
+    await input.press('Enter') // submits the address form → navigate('/map')
     log(`Home → "${text}"`)
     return
   }
