@@ -69,11 +69,15 @@ alters scores. For every factor the report shows:
 - **Freshness** — the data vintage where the provider exposes one.
 - **Why it matters** — a short note on the factor's real-world impact.
 
-The on-screen report shows check coverage and the largest supported score
-drivers next to the grade. It groups findings, unavailable data, and checks
-still in progress separately from completed checks with no flags.
+The on-screen report shows progress while checks run. When they finish, the
+location score appears near the matched address, with its missing-data count
+and largest supported score deductions. Findings follow the score, with
+unavailable data, in-progress checks, and completed checks with no flags
+grouped separately.
 **Run all checks again** clears the current results until new ones arrive and
 moves keyboard focus to the report's progress.
+Opening **Export & share** or **More** scrolls the report as needed to reveal
+the actions without moving keyboard focus.
 If airport noise data fails to load, choose **Reload page** to retry it.
 Open **How this score is calculated** for the detailed rules. A proximity
 finding is not a measurement of exposure or local impact. Saving is gated until every
@@ -120,11 +124,11 @@ not sent in analytics events. Location/data providers still receive the point
 needed to perform your requested lookup. Existing address-only saved reports
 continue to work.
 
-The mobile report uses scrollable content, wrapping actions, 44-pixel touch
-targets, and bottom safe-area spacing. To exercise the GPS flow with mocked
-providers and browser geolocation (no paid API calls), start the dev server on
-port 5179 with `VITE_TOMTOM_API_KEY=test-key` and `VITE_GOOGLE_MAPS_KEY=test-key`,
-then run:
+The mobile report uses scrollable content, wrapping unavailable-check labels
+and actions, 44-pixel touch targets, and bottom safe-area spacing. To exercise
+the GPS flow with mocked providers and browser geolocation (no paid API calls),
+start the dev server on port 5179 with `VITE_TOMTOM_API_KEY=test-key` and
+`VITE_GOOGLE_MAPS_KEY=test-key`, then run:
 
 ```bash
 node scripts/location-report-check.mjs

@@ -148,10 +148,10 @@ function HomePage() {
 
   return (
     <div className="home">
-      <div className="home-content">
-        <div className="home-icon">
+      <main className="home-content">
+        <h1 className="home-icon">
           <img src={logo} alt="Land Recon" width="480" height="102" decoding="async" />
-        </div>
+        </h1>
         <p className="home-subtitle">
           Smart neighborhood insights for any U.S. address
         </p>
@@ -399,12 +399,11 @@ function HomePage() {
             )}
           </section>
         )}
-        <footer className="home-footer">
-          <button className="home-about-link" onClick={() => setShowAbout(true)}>What is LandRecon?</button>
-          <span aria-hidden="true" style={{ margin: '0 8px', opacity: 0.4 }}>·</span>
-          <button className="home-about-link" onClick={() => setShowPrivacy(true)}>Privacy</button>
-        </footer>
-      </div>
+      </main>
+      <footer className="home-footer">
+        <button className="home-about-link" onClick={() => setShowAbout(true)}>What is LandRecon?</button>
+        <button className="home-about-link" onClick={() => setShowPrivacy(true)}>Privacy</button>
+      </footer>
 
       {showAbout && (
         <div className="about-overlay" onClick={() => setShowAbout(false)}>

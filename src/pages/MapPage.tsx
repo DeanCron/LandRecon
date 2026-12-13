@@ -909,6 +909,7 @@ function MapPage() {
   )
   const analysisHasStarted = ANALYSIS_CHECKS.some((key) => analysisProgress[key] !== undefined)
   const analysisComplete = analysisDoneCount >= ANALYSIS_CHECKS.length
+  const reportScoreReady = canSaveAnalysis(analysisResults, analysisComplete)
   const [analysisDetail, setAnalysisDetail] = useState<AnalysisDetail>(null)
 
   // Commute Time — an opt-in check against a work address the user enters,
@@ -1037,6 +1038,19 @@ function MapPage() {
   const detailDialogRef = useModalDialog<HTMLElement>(detailOpen, () => setAnalysisDetail(null), {
     modal: mobilePanels, lockScroll: false, returnFocus: reportActionRef,
   })
+
+  const revealReportActions = ({ currentTarget: group }: React.ToggleEvent<HTMLDetailsElement>) => {
+    const panel = sheetRef.current
+    if (!group.open || !panel) return
+
+    const panelTop = panel.getBoundingClientRect().top + panel.clientTop
+    const headerBottom = panel.querySelector('.analysis-header')?.getBoundingClientRect().bottom ?? panelTop
+    const visibleTop = Math.max(panelTop, headerBottom) + 4
+    const visibleBottom = panelTop + panel.clientHeight - 4
+    const bounds = group.getBoundingClientRect()
+    // Keep the trigger visible if the expanded group is too tall to fit.
+    panel.scrollTop += Math.min(Math.max(0, bounds.bottom - visibleBottom), bounds.top - visibleTop)
+  }
   const sheetDragRef = useRef<{ startY: number; startH: number } | null>(null)
   const [sheetHeight, setSheetHeight] = useState<number | null>(null)
   const SHEET_SNAP_PEEK = 15  // vh
@@ -3042,13 +3056,18 @@ function MapPage() {
     })
   }, [])
 
+  const focusReportProgressForRetry = useCallback(() => {
+    reportProgressRef.current?.focus()
+    setAnalysisDetail((detail) => detail === 'score' ? null : detail)
+  }, [])
+
   const rerunLocationChecks = useCallback(() => {
     const loc = targetLocationRef.current
     if (loc) {
-      reportProgressRef.current?.focus()
+      focusReportProgressForRetry()
       runLocationAnalysis(loc.lat, loc.lng, { force: true })
     }
-  }, [runLocationAnalysis])
+  }, [focusReportProgressForRetry, runLocationAnalysis])
 
   const retryCostco = useCallback(async () => {
     const target = targetLocationRef.current
@@ -3124,9 +3143,9 @@ function MapPage() {
   }, [])
 
   const retryCostcoFromReport = useCallback(() => {
-    reportProgressRef.current?.focus()
+    focusReportProgressForRetry()
     void retryCostco()
-  }, [retryCostco])
+  }, [focusReportProgressForRetry, retryCostco])
 
   // Retry the full location analysis (used by the inline error overlay).
   const retryAnalysis = useCallback(() => {
@@ -5871,7 +5890,7 @@ function MapPage() {
           // analysisResults.loading flips false, so we gate on progress, not
           // the loading flag.
           if (analysisComplete || !analysisHasStarted) return null
-          const pct = Math.round((analysisDoneCount / ANALYSIS_CHECKS.length) * 100)
+          const completedFraction = analysisDoneCount / ANALYSIS_CHECKS.length
           return (
             <div
               className="analysis-progress-strip"
@@ -5879,7 +5898,7 @@ function MapPage() {
               aria-live="polite"
               aria-label={`Checking this location: ${analysisDoneCount} of ${ANALYSIS_CHECKS.length} checks finished`}
             >
-              <div className="analysis-progress-strip-fill" style={{ width: `${pct}%` }} />
+              <div className="analysis-progress-strip-fill" style={{ transform: `scaleX(${completedFraction})` }} />
               <span className="analysis-progress-strip-text">
                 Checking location · <strong>{analysisDoneCount}</strong> of {ANALYSIS_CHECKS.length} finished
               </span>
@@ -6766,53 +6785,34 @@ function MapPage() {
           </>}
         </div>
         <p ref={reportProgressRef} className="analysis-report-progress" role="status" tabIndex={-1}>
-          {!analysisComplete
-            ? `Checking this location: ${analysisDoneCount} of ${ANALYSIS_CHECKS.length} checks finished.`
-            : analysisResults.costcoLoading
+          {reportScoreReady
+            ? `All ${ANALYSIS_CHECKS.length} checks finished.`
+            : analysisComplete && analysisResults.costcoLoading
               ? 'Searching for nearby Costcos…'
-              : `All ${ANALYSIS_CHECKS.length} checks finished.`}
+              : `Checking this location: ${analysisDoneCount} of ${ANALYSIS_CHECKS.length} checks finished.`}
         </p>
-        <div className="analysis-content">
-          <AnalysisReportCards
-            analysisProgress={analysisProgress}
-            analysisResults={analysisResults}
-            analysisDetail={analysisDetail}
-            setAnalysisDetail={setAnalysisDetail}
-            workAddress={workAddress}
-            commuteLoading={commuteLoading}
-            commuteResult={commuteResult}
-            commuteError={commuteError}
-            showClearLayers={showClearLayers}
-            setShowClearLayers={setShowClearLayers}
-            retryCostco={retryCostcoFromReport}
-            rerunLocationChecks={rerunLocationChecks}
-          />
-        </div>
-        {!analysisResults.loading && (() => {
+        {reportScoreReady && (() => {
           const grade = computeLocationGrade(analysisResults)
           const expanded = analysisDetail === 'score'
-          const pending = getPendingSavedAnalysisFactors(analysisResults, analysisProgress)
-          const drivers = getTopScoreDrivers(grade, pending)
+          const drivers = getTopScoreDrivers(grade)
           const unavailable = grade.quality.unavailableCount
           return (
             <div className="analysis-score-bar">
-              <p className="analysis-score-coverage">
-                {!analysisComplete || pending.length > 0
-                  ? 'Checks still in progress. The score may change.'
-                  : unavailable > 0
-                    ? `The score uses only available data. Review ${unavailable === 1 ? 'the check' : `the ${unavailable} checks`} without data before relying on it.`
-                    : `Data available for all ${ANALYSIS_CHECKS.length} checks.`}
-              </p>
               <div className="analysis-score-heading">
                 <div className="analysis-grade" style={{ '--grade-color': grade.color } as React.CSSProperties}>{grade.letter}</div>
                 <div className="analysis-score-label">
-                  <strong>{analysisComplete ? 'Location Score' : 'Provisional score'}</strong>
+                  <strong>Location Score</strong>
                   <span>{Math.round(grade.pct * 100)}% · Not a safety rating</span>
+                  <span className="analysis-score-coverage">
+                    {unavailable > 0
+                      ? `${unavailable} ${unavailable === 1 ? 'check' : 'checks'} unavailable · Available data only`
+                      : `Data available for all ${ANALYSIS_CHECKS.length} checks.`}
+                  </span>
                 </div>
               </div>
               {drivers.length > 0 && (
                 <p className="analysis-score-drivers">
-                  <strong>Biggest findings lowering the score:</strong> {drivers.map((item) => item.label).join(' and ')}
+                  <strong>Top score deductions:</strong> {drivers.map((item) => item.label).join(' and ')}
                 </p>
               )}
               <button
@@ -6830,12 +6830,28 @@ function MapPage() {
             </div>
           )
         })()}
+        <div className="analysis-content">
+          <AnalysisReportCards
+            analysisProgress={analysisProgress}
+            analysisResults={analysisResults}
+            analysisDetail={analysisDetail}
+            setAnalysisDetail={setAnalysisDetail}
+            workAddress={workAddress}
+            commuteLoading={commuteLoading}
+            commuteResult={commuteResult}
+            commuteError={commuteError}
+            showClearLayers={showClearLayers}
+            setShowClearLayers={setShowClearLayers}
+            retryCostco={retryCostcoFromReport}
+            rerunLocationChecks={rerunLocationChecks}
+          />
+        </div>
         {!analysisResults.loading && (
           <div className="analysis-report-tools">
             <div className="analysis-report-actions">
               <button type="button" className="analysis-action-btn analysis-save-btn" onClick={saveCurrentAnalysis}
-                disabled={!canSaveAnalysis(analysisResults, analysisComplete)}>Save for comparison</button>
-              <details className="analysis-action-group">
+                disabled={!reportScoreReady}>Save for comparison</button>
+              <details className="analysis-action-group" onToggle={revealReportActions}>
                 <summary>Export &amp; share</summary>
                 <button type="button" className="analysis-action-btn" onClick={handleShare}>Share link</button>
                 <button type="button" className="analysis-action-btn" onClick={handleDownloadPdf} disabled={generatingPdf}>
@@ -6843,7 +6859,7 @@ function MapPage() {
                 </button>
                 <button type="button" className="analysis-action-btn" onClick={() => window.print()}>Print report</button>
               </details>
-              <details className="analysis-action-group">
+              <details className="analysis-action-group" onToggle={revealReportActions}>
                 <summary>More</summary>
                 <button type="button" className="analysis-action-btn" onClick={rerunLocationChecks}>
                   Run all checks again
