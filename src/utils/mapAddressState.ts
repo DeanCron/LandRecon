@@ -1,17 +1,29 @@
 import { GPS_QUERY_KEYS, gpsTargetFromParams, gpsTargetLabel, parseGpsTarget, type GpsTarget } from './locationTarget'
+import type { MatchedAddress } from './addressSuggestions'
 
 export const MAP_ADDRESS_STATE_KEY = 'landReconAddress'
 const GPS_STATE_KEY = 'landReconGps'
 const ERROR_STATE_KEY = 'landReconLocationError'
+const MATCH_STATE_KEY = 'landReconAddressMatch'
 
 export type MapAddressState = {
   [MAP_ADDRESS_STATE_KEY]?: string
   [GPS_STATE_KEY]?: GpsTarget
   [ERROR_STATE_KEY]?: string
+  [MATCH_STATE_KEY]?: MatchedAddress
 }
 
-export function rememberMapAddress(address: string): MapAddressState {
-  return { [MAP_ADDRESS_STATE_KEY]: address.trim() }
+export function rememberMapAddress(address: string, match?: MatchedAddress | null): MapAddressState {
+  return { [MAP_ADDRESS_STATE_KEY]: address.trim(), ...(match ? { [MATCH_STATE_KEY]: match } : {}) }
+}
+
+export function resolveMapAddressMatch(routeState: unknown, address: string): MatchedAddress | null {
+  if (!routeState || typeof routeState !== 'object' || !(MATCH_STATE_KEY in routeState)) return null
+  const match = routeState[MATCH_STATE_KEY]
+  if (!match || typeof match !== 'object' || !('address' in match) || match.address !== address
+    || !('lat' in match) || typeof match.lat !== 'number' || !Number.isFinite(match.lat) || Math.abs(match.lat) > 90
+    || !('lng' in match) || typeof match.lng !== 'number' || !Number.isFinite(match.lng) || Math.abs(match.lng) > 180) return null
+  return { address, lat: match.lat, lng: match.lng }
 }
 
 export function rememberMapGps(target: GpsTarget): MapAddressState {
@@ -65,6 +77,7 @@ export function scrubMapAddressBeforeAnalytics(): void {
   delete retainedState[MAP_ADDRESS_STATE_KEY]
   delete retainedState[GPS_STATE_KEY]
   delete retainedState[ERROR_STATE_KEY]
+  delete retainedState[MATCH_STATE_KEY]
   const targetState = hasGps
     ? gps ? rememberMapGps(gps) : { [ERROR_STATE_KEY]: 'This shared GPS location is invalid. Enter an address or try your location again.' }
     : address ? rememberMapAddress(address) : {}

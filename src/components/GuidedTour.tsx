@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, type RefObject } from 'react'
 import { useModalDialog } from '../hooks/useModalDialog'
 import './GuidedTour.css'
 
@@ -14,9 +14,10 @@ interface TourStep {
 interface GuidedTourProps {
   steps: TourStep[]
   onComplete: () => void
+  returnFocus?: RefObject<HTMLElement | null>
 }
 
-export default function GuidedTour({ steps, onComplete }: GuidedTourProps) {
+export default function GuidedTour({ steps, onComplete, returnFocus }: GuidedTourProps) {
   const [step, setStep] = useState(0)
   const [rect, setRect] = useState<DOMRect | null>(null)
   const [viewport, setViewport] = useState({ w: typeof window !== 'undefined' ? window.innerWidth : 1024, h: typeof window !== 'undefined' ? window.innerHeight : 768 })
@@ -24,7 +25,7 @@ export default function GuidedTour({ steps, onComplete }: GuidedTourProps) {
     steps[step]?.afterHide?.()
     onComplete()
   }
-  const tooltipRef = useModalDialog(true, finish)
+  const tooltipRef = useModalDialog(true, finish, { returnFocus })
 
   const measureTarget = useCallback(() => {
     if (step >= steps.length) return

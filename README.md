@@ -47,6 +47,12 @@ entrypoint.sh           # Launches og.mjs + dev-todos.mjs, execs nginx as PID 1
 
 ## Recon Report Evidence
 
+For typed addresses, the report checks that the provider matched the street
+address and the supplied locality or ZIP before analyzing the point. If the
+match cannot be confirmed, edit the address or choose a search suggestion.
+The report displays the matched address, including ZIP when supplied by the
+provider. A matched address is not a verified property boundary.
+
 Each factor in the Recon Report carries **explainability evidence** alongside its
 A–F grade. The grade math is unchanged — evidence is purely additive and never
 alters scores. For every factor the report shows:
