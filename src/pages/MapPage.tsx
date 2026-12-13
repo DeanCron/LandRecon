@@ -1021,6 +1021,7 @@ function MapPage() {
   const [analysisPanelOpen, setAnalysisPanelOpen] = useState(true)
   const [showAbout, setShowAbout] = useState(false)
   const reportActionRef = useRef<HTMLElement>(null)
+  const reportProgressRef = useRef<HTMLParagraphElement>(null)
   const aboutDialogRef = useModalDialog(showAbout, () => setShowAbout(false), { returnFocus: reportActionRef })
   const compareDialogRef = useModalDialog(compareOpen, () => setCompareOpen(false))
   const reportTriggerRef = useRef<HTMLButtonElement>(null)
@@ -3043,7 +3044,10 @@ function MapPage() {
 
   const rerunLocationChecks = useCallback(() => {
     const loc = targetLocationRef.current
-    if (loc) runLocationAnalysis(loc.lat, loc.lng, { force: true })
+    if (loc) {
+      reportProgressRef.current?.focus()
+      runLocationAnalysis(loc.lat, loc.lng, { force: true })
+    }
   }, [runLocationAnalysis])
 
   const retryCostco = useCallback(async () => {
@@ -3118,6 +3122,11 @@ function MapPage() {
       }))
     }
   }, [])
+
+  const retryCostcoFromReport = useCallback(() => {
+    reportProgressRef.current?.focus()
+    void retryCostco()
+  }, [retryCostco])
 
   // Retry the full location analysis (used by the inline error overlay).
   const retryAnalysis = useCallback(() => {
@@ -6756,10 +6765,12 @@ function MapPage() {
             <p>Location captured: {new Date(gpsTarget.capturedAt).toLocaleString()}</p>
           </>}
         </div>
-        <p className="analysis-report-progress" role="status">
+        <p ref={reportProgressRef} className="analysis-report-progress" role="status" tabIndex={-1}>
           {!analysisComplete
             ? `Checking this location: ${analysisDoneCount} of ${ANALYSIS_CHECKS.length} checks finished.`
-            : `All ${ANALYSIS_CHECKS.length} checks finished.`}
+            : analysisResults.costcoLoading
+              ? 'Searching for nearby Costcos…'
+              : `All ${ANALYSIS_CHECKS.length} checks finished.`}
         </p>
         <div className="analysis-content">
           <AnalysisReportCards
@@ -6773,7 +6784,7 @@ function MapPage() {
             commuteError={commuteError}
             showClearLayers={showClearLayers}
             setShowClearLayers={setShowClearLayers}
-            retryCostco={retryCostco}
+            retryCostco={retryCostcoFromReport}
             rerunLocationChecks={rerunLocationChecks}
           />
         </div>
@@ -6962,7 +6973,11 @@ function MapPage() {
               setWorkAddressEditing={setWorkAddressEditing}
               submitWorkAddress={submitWorkAddress}
               removeWorkAddress={removeWorkAddress}
-              retryCostco={retryCostco}
+              retryCostco={() => {
+                reportActionRef.current = reportProgressRef.current
+                detailDialogRef.current?.querySelector<HTMLElement>('[data-dialog-focus]')?.focus()
+                void retryCostco()
+              }}
             />
           </Suspense>
         </LazyLoadErrorBoundary>
@@ -7494,15 +7509,15 @@ function AnalysisReportCardsInner({
                         : `None within ${COSTCO_ANALYSIS_RADIUS_MI} mi`}</p>
                     </div>
                     {analysisResults.costcoLoading && <div className="analysis-card-spinner" aria-hidden="true" />}
-                    {analysisResults.costcoError && !analysisResults.costcoLoading && (
-                      <button
-                        type="button"
-                        className="analysis-card-retry"
-                        onClick={(e) => { e.stopPropagation(); retryCostco() }}
-                        aria-label="Retry Costco search"
-                      >Retry</button>
-                    )}
                   </div>
+                  {analysisResults.costcoError && !analysisResults.costcoLoading && (
+                    <button
+                      type="button"
+                      className="analysis-card-retry"
+                      onClick={retryCostco}
+                      aria-label="Retry Costco search"
+                    >Retry</button>
+                  )}
                 </div>
               ) })
             }

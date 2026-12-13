@@ -30,6 +30,9 @@ try {
   let superfundAvailable = false
   let superfundRequests = 0
   let noiseUnavailable = false
+  let costcoAvailable = false
+  let costcoRequests = 0
+  let costcoResponseGate
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url())
     if (url.pathname.includes('/search/2/search/')) {
@@ -50,6 +53,11 @@ try {
     if (url.pathname.endsWith('/airport-noise.pmtiles')) {
       return noiseUnavailable ? route.abort() : route.fulfill({ body: emptyNoiseArchive, contentType: 'application/octet-stream' })
     }
+    if (url.hostname === 'places.googleapis.com' && route.request().postData()?.includes('Costco Wholesale')) {
+      costcoRequests++
+      if (costcoResponseGate) await costcoResponseGate
+      return costcoAvailable ? route.fulfill({ json: { places: [] } }) : route.fulfill({ status: 503 })
+    }
     if (url.pathname === '/maps/api/staticmap') return route.fulfill({ status: 503 })
     if (url.pathname === '/data/data-centers.json') {
       return route.fulfill({ json: [1, 2, 3].map((id) => ({
@@ -64,10 +72,15 @@ try {
   const page = await context.newPage()
   const artifacts = process.env.LOCATION_TEST_ARTIFACTS
   if (artifacts) await mkdir(artifacts, { recursive: true })
-  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('pageerror', (error) => errors.push(error.stack ?? error.message))
   await page.goto(base)
   const addressInput = page.getByRole('combobox', { name: 'U.S. address to analyze' })
   await page.getByRole('button', { name: 'Run neighborhood report' }).waitFor()
+  await page.getByRole('button', { name: 'What is LandRecon?' }).click()
+  const about = page.getByRole('dialog', { name: 'About LandRecon' })
+  const superfundCopy = (dialog) => dialog.getByRole('listitem').filter({ hasText: 'Superfund Sites' }).innerText()
+  const homeSuperfundCopy = await superfundCopy(about)
+  await page.keyboard.press('Escape')
   await addressInput.fill('350 5th Ave')
   const firstAddress = page.getByRole('option').first()
   await firstAddress.waitFor()
@@ -94,6 +107,7 @@ try {
   }), 'Analysis providers must receive the original GPS coordinates')
 
   const report = page.locator('.analysis-panel')
+  const progress = report.getByRole('status').filter({ hasText: /checks finished|Searching for nearby Costcos/ })
   assert.equal(await page.locator('.tour-overlay').count(), 0)
   assert.match(await report.locator('.analysis-score-coverage').innerText(), /score uses only available data/)
   assert.match(await report.locator('.analysis-report-progress').innerText(), /All 12 checks finished/)
@@ -134,7 +148,27 @@ try {
   await page.keyboard.press('Escape')
   assert.equal(await scoreDetails.getAttribute('aria-expanded'), 'false')
   assert.equal(await scoreDetails.evaluate((el) => el === document.activeElement), true)
+  const costcoRetry = report.getByRole('button', { name: 'Retry Costco search' })
+  const costcoDisclosure = report.getByRole('button', { name: /Nearest Costco.*Search failed/ })
+  assert.equal(await costcoRetry.evaluate((el) => el.parentElement.closest('button, [role="button"]')), null)
+  const costcoRequestsBeforeRetry = costcoRequests
+  const costcoResponse = Promise.withResolvers()
+  costcoResponseGate = costcoResponse.promise
+  await costcoRetry.press('Enter')
+  await progress.filter({ hasText: 'Searching for nearby Costcos' }).waitFor()
+  assert.equal(await costcoRetry.count(), 0, 'The old retry button is removed while the lookup runs')
+  assert.equal(await progress.evaluate((el) => el === document.activeElement), true, 'Focus moves to the pending lookup status')
+  costcoResponse.resolve()
+  await costcoRetry.waitFor()
+  assert.ok(costcoRequests > costcoRequestsBeforeRetry, 'The inline retry should run the Costco lookup')
+  assert.equal(await progress.evaluate((el) => el === document.activeElement), true, 'Focus stays on the report when the retry fails')
+  await page.keyboard.press('Tab')
+  assert.equal(await report.evaluate((el) => el.contains(document.activeElement)), true, 'Tab continues through the report after retrying')
+  assert.equal(await breakdown.count(), 0, 'Retrying from the card should not open its details')
   await report.getByText('More', { exact: true }).click()
+  await report.getByRole('button', { name: 'About LandRecon' }).click()
+  assert.equal(await superfundCopy(about), homeSuperfundCopy, 'Home and report About must describe the same Superfund coverage')
+  await page.keyboard.press('Escape')
   const tourTrigger = report.getByRole('button', { name: 'Take a quick tour' })
   await tourTrigger.focus()
   await page.keyboard.press('Enter')
@@ -150,7 +184,7 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `No page overflow at ${width}px`)
     assert.ok(await recovery.evaluate((el) => el.clientWidth >= el.parentElement.clientWidth - 2),
       `Recovery should span the findings grid at ${width}px`)
-    for (const selector of ['.map-score-location', '.analysis-action-btn', '.analysis-close', '.analysis-score-disclosure', '.analysis-error-banner-btn']) {
+    for (const selector of ['.map-score-location', '.analysis-action-btn', '.analysis-close', '.analysis-score-disclosure', '.analysis-error-banner-btn', '.analysis-card-retry']) {
       for (const action of await page.locator(selector).all()) {
         if (!await action.isVisible()) continue
         const rect = await action.boundingBox()
@@ -185,9 +219,19 @@ try {
   await retryAll.focus()
   await page.keyboard.press('Enter')
   await unavailable.waitFor({ state: 'detached' })
-  await report.locator('.analysis-report-progress').filter({ hasText: 'All 12 checks finished.' }).waitFor()
+  await progress.filter({ hasText: 'All 12 checks finished.' }).waitFor()
+  assert.equal(await progress.evaluate((el) => el === document.activeElement), true, 'Focus stays on the progress after a full retry')
   assert.ok(superfundRequests > superfundRequestsBeforeRetry, 'Running all checks again must retry the failed provider')
   assert.equal(await unavailable.count(), 0)
+
+  await costcoDisclosure.press('Enter')
+  await breakdown.getByRole('button', { name: 'Retry Costco search' }).waitFor()
+  costcoAvailable = true
+  await breakdown.getByRole('button', { name: 'Retry Costco search' }).press('Enter')
+  await breakdown.getByText(/No Costco found within/).waitFor()
+  assert.equal(await breakdown.locator('[data-dialog-focus]').evaluate((el) => el === document.activeElement), true)
+  await page.keyboard.press('Escape')
+  assert.equal(await progress.evaluate((el) => el === document.activeElement), true, 'Closing the retried details restores focus to the report')
 
   const save = page.getByRole('button', { name: 'Save for comparison' })
   await save.waitFor({ state: 'visible' })
@@ -216,7 +260,7 @@ try {
   const noiseFailureLink = new URL(shareLink)
   noiseFailureLink.searchParams.set('lat', String(fix.latitude + 0.01))
   const noisePage = await context.newPage()
-  noisePage.on('pageerror', (error) => errors.push(error.message))
+  noisePage.on('pageerror', (error) => errors.push(error.stack ?? error.message))
   noiseUnavailable = true
   await noisePage.goto(noiseFailureLink.href)
   const noiseRecovery = noisePage.locator('.analysis-error-banner')
