@@ -18,6 +18,7 @@ import { useModalDialog } from '../hooks/useModalDialog'
 import { useAddressSuggestions } from '../hooks/useAddressSuggestions'
 import { addressMatch, addressSuggestionLines, formatTomTomAddress, type MatchedAddress, type TomTomSuggestion } from '../utils/addressSuggestions'
 import { locationIdentity } from '../utils/locationTarget'
+import { SUPERFUND_ANALYSIS_RADIUS_MI } from '../map/analysisConfig'
 import { savedAnalysisState } from '../map/savedAnalyses'
 import { prefetchMapAnalysis, prefetchMapPage } from './mapPageLoader'
 import './HomePage.css'
@@ -425,7 +426,7 @@ function HomePage() {
               <h3>A few of the things we analyze</h3>
               <ul>
                 <li>✈️ <strong>Airport Noise</strong> — FAA noise contour data mapped to your address</li>
-                <li>☢️ <strong>Superfund Sites</strong> — EPA hazardous waste sites within 5 miles</li>
+                <li>☢️ <strong>Superfund Sites</strong> — EPA-listed sites within {SUPERFUND_ANALYSIS_RADIUS_MI} miles; proximity does not measure exposure</li>
                 <li>🛒 <strong>Costco Proximity</strong> — Distance to the nearest Costco, because apparently the fate of civilization hinges on how far you are from a $1.50 hot dog</li>
                 <li>🏢 <strong>Data Centers</strong> — Nearby facilities that may bring noise, traffic, or infrastructure strain</li>
                 <li>🏥 <strong>Emergency Rooms</strong> — Distance to the nearest hospital emergency department</li>

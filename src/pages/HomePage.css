@@ -91,7 +91,7 @@
 
 .home-input::placeholder {
   color: var(--color-text-muted);
-  opacity: 0.6;
+  opacity: 1;
 }
 
 .home-input-hint {
@@ -593,10 +593,10 @@
 }
 
 .home-about-link {
-  background: #7a7a6e;
-  border: 2.5px solid #7a7a6e;
+  background: var(--color-text-muted);
+  border: 2.5px solid var(--color-text-muted);
   border-radius: 20px;
-  color: #fff;
+  color: var(--color-surface);
   cursor: pointer;
   font-size: 0.88rem;
   font-weight: 400;
@@ -607,8 +607,8 @@
 }
 
 .home-about-link:hover {
-  background: #3a3a30;
-  border-color: #3a3a30;
+  background: var(--color-text);
+  border-color: var(--color-text);
 }
 
 /* About modal */
@@ -707,6 +707,6 @@
   padding-top: 12px;
   border-top: 1px solid #eee;
   font-size: 0.76rem !important;
-  color: #999 !important;
+  color: var(--color-text-muted) !important;
   font-style: italic;
 }

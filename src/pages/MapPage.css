@@ -440,6 +440,11 @@
   color: var(--color-text);
 }
 
+.analysis-report-progress:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
 .header-address-locate:hover:not(:disabled) {
   border-color: var(--color-primary);
   color: var(--color-primary);
@@ -575,9 +580,12 @@
 }
 
 .analysis-card-retry {
-  margin-left: auto;
+  display: block;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0 8px 8px auto;
   padding: 4px 10px;
-  font-size: 0.72rem;
+  font-size: 0.82rem;
   font-family: inherit;
   font-weight: 600;
   color: var(--color-primary);
@@ -2479,6 +2487,7 @@
   color: var(--color-text);
 }
 
+.analysis-card-retry:focus-visible,
 .analysis-item.clickable:focus-visible,
 .analysis-score-disclosure:focus-visible {
   outline: 3px solid var(--color-primary);
@@ -3367,11 +3376,6 @@
     width: 12px;
     height: 12px;
   }
-  .analysis-card-retry {
-    font-size: 0.7rem;
-    padding: 2px 6px;
-  }
-
   .analysis-popout {
     position: fixed;
     top: 0;
@@ -4011,6 +4015,6 @@
   padding-top: 12px;
   border-top: 1px solid #eee;
   font-size: 0.76rem !important;
-  color: #999 !important;
+  color: var(--color-text-muted) !important;
   font-style: italic;
 }
