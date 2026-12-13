@@ -1018,10 +1018,7 @@ function MapPage() {
     update()
     return () => media.removeEventListener('change', update)
   }, [])
-  const [analysisPanelOpen, setAnalysisPanelOpen] = useState(() => {
-    if (typeof window === 'undefined') return false
-    return window.matchMedia('(min-width: 769px)').matches
-  })
+  const [analysisPanelOpen, setAnalysisPanelOpen] = useState(true)
   const [showAbout, setShowAbout] = useState(false)
   const reportActionRef = useRef<HTMLElement>(null)
   const aboutDialogRef = useModalDialog(showAbout, () => setShowAbout(false), { returnFocus: reportActionRef })
@@ -5968,7 +5965,7 @@ function MapPage() {
             if (mobilePanels) setLayerPanelOpen(false)
             setSheetHeight(null)
           }}
-          aria-label="Open analysis"
+          aria-label="Open report"
         >
           <span className="fab-label">Report</span>
           {(() => {
@@ -6738,9 +6735,14 @@ function MapPage() {
         >
           <div className="analysis-drag-bar" />
         </div>
+        <div className="analysis-print-header">
+          <h1>LandRecon — Recon Report</h1>
+          <p>{displayAddress}</p>
+          <p className="analysis-print-date">{new Date().toLocaleDateString()}</p>
+        </div>
         <div className="analysis-header">
           <h2 id="report-title">Recon Report</h2>
-          <button type="button" className="analysis-close" onClick={() => setAnalysisPanelOpen(false)} aria-label="Close analysis">×</button>
+          <button type="button" className="analysis-close" onClick={() => setAnalysisPanelOpen(false)}>View map</button>
         </div>
         <div className="analysis-location-context">
           <strong>{displayAddress}</strong>
@@ -6748,6 +6750,26 @@ function MapPage() {
             <p>{gpsAccuracyText(gpsTarget)}</p>
             <p>Location captured: {new Date(gpsTarget.capturedAt).toLocaleString()}</p>
           </>}
+        </div>
+        <p className="analysis-report-progress" role="status">
+          {!analysisComplete
+            ? `${analysisDoneCount} of ${ANALYSIS_CHECKS.length} checks finished. Findings appear as checks finish.`
+            : `${ANALYSIS_CHECKS.length} of ${ANALYSIS_CHECKS.length} checks finished. See findings and any data gaps below.`}
+        </p>
+        <div className="analysis-content">
+          <AnalysisReportCards
+            analysisProgress={analysisProgress}
+            analysisResults={analysisResults}
+            analysisDetail={analysisDetail}
+            setAnalysisDetail={setAnalysisDetail}
+            workAddress={workAddress}
+            commuteLoading={commuteLoading}
+            commuteResult={commuteResult}
+            commuteError={commuteError}
+            showClearLayers={showClearLayers}
+            setShowClearLayers={setShowClearLayers}
+            retryCostco={retryCostco}
+          />
         </div>
         {!analysisResults.loading && (() => {
           const grade = computeLocationGrade(analysisResults)
@@ -6767,8 +6789,8 @@ function MapPage() {
               <div className="analysis-score-heading">
                 <div className="analysis-grade" style={{ '--grade-color': grade.color } as React.CSSProperties}>{grade.letter}</div>
                 <div className="analysis-score-label">
-                  <strong>Location Score</strong>
-                  <span>{Math.round(grade.pct * 100)}% · Screening result</span>
+                  <strong>{analysisComplete ? 'Location Score' : 'Provisional score'}</strong>
+                  <span>{Math.round(grade.pct * 100)}% · Not a safety rating</span>
                 </div>
               </div>
               {drivers.length > 0 && (
@@ -6865,26 +6887,6 @@ function MapPage() {
             </div>
           )
         })()}
-        <div className="analysis-print-header">
-          <h1>LandRecon — Recon Report</h1>
-          <p>{address}</p>
-          <p className="analysis-print-date">{new Date().toLocaleDateString()}</p>
-        </div>
-        <div className="analysis-content">
-          <AnalysisReportCards
-            analysisProgress={analysisProgress}
-            analysisResults={analysisResults}
-            analysisDetail={analysisDetail}
-            setAnalysisDetail={setAnalysisDetail}
-            workAddress={workAddress}
-            commuteLoading={commuteLoading}
-            commuteResult={commuteResult}
-            commuteError={commuteError}
-            showClearLayers={showClearLayers}
-            setShowClearLayers={setShowClearLayers}
-            retryCostco={retryCostco}
-          />
-        </div>
       </aside>
 
       {showAbout && (
@@ -7045,7 +7047,7 @@ function MapPage() {
             {
               selector: '.analysis-panel',
               title: '📊 Recon Report',
-              content: 'This panel shows a summary of what was found at this address. Each category card is clickable — tap one to see detailed findings in a flyout. The × in the header collapses it; reopen it any time with the "Report" chip at the top-right.',
+              content: 'Open a finding to see its details. Choose View map to close the report, and use the Report button to return.',
               position: 'left',
               beforeShow: () => { setAnalysisPanelOpen(true); setLayerPanelOpen(false); setSheetHeight(null) },
             },
@@ -7541,19 +7543,28 @@ function AnalysisReportCardsInner({
               ) })
             }
 
-            const findings = cards.filter((c) => c.severity === 'warning' || c.severity === 'danger' || c.severity === 'nearby')
+            const findings = ['danger', 'warning', 'nearby'].flatMap((severity) => cards.filter((c) => c.severity === severity))
             const unavailable = cards.filter((c) => c.severity === 'unavailable')
             const pending = cards.filter((c) => c.severity === 'pending')
             const cleared = cards.filter((c) => c.severity === 'clear' || c.severity === 'good')
 
             return (
               <>
-                {findings.length > 0 && <div className="analysis-group-head">Findings to review</div>}
+                {findings.length > 0 && (
+                  <div className="analysis-group-head">
+                    <h3>Findings to review</h3>
+                    <p>Open a finding to see details and sources.</p>
+                  </div>
+                )}
                 {findings.map((c) => c.node)}
                 {unavailable.length > 0 && <div className="analysis-group-head">Data unavailable</div>}
                 {unavailable.map((c) => c.node)}
-                {pending.length > 0 && <div className="analysis-group-head">Checks in progress</div>}
-                {pending.map((c) => c.node)}
+                {pending.length > 0 && (
+                  <details className="analysis-check-group">
+                    <summary className="analysis-clear-toggle">Checks in progress ({pending.length})</summary>
+                    <div className="analysis-content">{pending.map((c) => c.node)}</div>
+                  </details>
+                )}
                 {cards.find((c) => c.severity === 'optional')?.node}
                 {cleared.length > 0 && (
                   <>

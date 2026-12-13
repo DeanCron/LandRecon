@@ -433,6 +433,13 @@
   margin: 6px 0 0;
 }
 
+.analysis-report-progress {
+  margin: 0 2px 12px;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--color-text);
+}
+
 .header-address-locate:hover:not(:disabled) {
   border-color: var(--color-primary);
   color: var(--color-primary);
@@ -1718,15 +1725,17 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
+  min-width: 44px;
   height: 44px;
+  padding: 0 12px;
   flex-shrink: 0;
-  border: none;
-  background: transparent;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
   border-radius: 6px;
-  font-size: 1.3rem;
-  line-height: 1;
-  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-text);
   cursor: pointer;
 }
 .analysis-close:hover {
@@ -1794,7 +1803,7 @@
 
 .analysis-score-bar {
   padding: 10px 12px;
-  margin-bottom: 10px;
+  margin: 12px 0 10px;
   border-radius: 10px;
   background: var(--color-bg);
   border: 1px solid var(--color-border);
@@ -2334,6 +2343,24 @@
   margin: 2px 2px 0;
 }
 
+.analysis-group-head h3,
+.analysis-group-head p {
+  margin: 0;
+  color: var(--color-text);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.analysis-group-head h3 {
+  font-size: 1rem;
+}
+
+.analysis-group-head p {
+  margin-top: 4px;
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
 .analysis-clear-toggle {
   display: flex;
   align-items: center;
@@ -2358,6 +2385,22 @@
 
 .analysis-clear-toggle .analysis-chevron {
   margin-left: auto;
+}
+
+.analysis-check-group {
+  grid-column: 1 / -1;
+}
+
+.analysis-check-group summary {
+  display: list-item;
+  min-height: 44px;
+  border-color: var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+
+.analysis-check-group .analysis-content {
+  margin-top: 6px;
 }
 
 .analysis-card-spinner {
@@ -3278,9 +3321,7 @@
     flex-shrink: 0;
   }
 
-  /* Recon Report cards: 2-column compact grid on mobile.
-   * Each card stays tappable; long summaries ellipsize and reveal the full
-   * text in the .analysis-popout flyout on tap. */
+  /* Keep findings readable in the compact two-column grid. */
   .analysis-content {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3325,10 +3366,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .analysis-card:is(.danger, .warning, .nearby) .analysis-detail :is(strong, p),
   .analysis-detail .analysis-check-summary,
   .analysis-card.unavailable .analysis-detail p {
     white-space: normal;
     overflow: visible;
+    overflow-wrap: anywhere;
   }
   .analysis-card-spinner {
     width: 12px;
@@ -3401,20 +3444,6 @@
   }
   .panel-close-btn:hover {
     color: var(--color-text);
-  }
-
-  .analysis-close {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    border: none;
-    background: var(--color-bg);
-    border-radius: 50%;
-    font-size: 1.2rem;
-    color: var(--color-text-muted);
-    cursor: pointer;
   }
 
   /* Backdrop overlay */
@@ -3796,7 +3825,7 @@
   }
 
   .analysis-report-tools,
-  .analysis-close,
+  .analysis-header,
   .analysis-flyto-btn,
   .analysis-flyto-link,
   .costco-directions-link,
