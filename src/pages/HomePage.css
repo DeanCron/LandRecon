@@ -23,7 +23,7 @@
 
 .home-icon {
   color: var(--color-primary);
-  margin-bottom: 0.25rem;
+  margin: 0 0 0.25rem;
   display: flex;
   justify-content: center;
   width: 100%;
@@ -588,11 +588,15 @@
 .home-footer {
   margin-top: 28px;
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   align-items: center;
   justify-content: center;
 }
 
 .home-about-link {
+  min-width: 44px;
+  min-height: 44px;
   background: var(--color-text-muted);
   border: 2.5px solid var(--color-text-muted);
   border-radius: 20px;
@@ -659,12 +663,15 @@
 }
 
 .about-close {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
   background: none;
   border: none;
   font-size: 1.4rem;
-  color: #999;
+  color: var(--color-text-muted);
   cursor: pointer;
-  padding: 0 4px;
+  padding: 0;
   line-height: 1;
 }
 
