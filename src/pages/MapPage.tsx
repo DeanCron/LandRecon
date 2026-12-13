@@ -2227,7 +2227,7 @@ function MapPage() {
     }
 
     // Cache hit: hand back the previously-computed report instantly and skip
-    // all the network calls below. Re-analyze (force=true) bypasses the cache.
+    // all the network calls below. Running all checks again bypasses the cache.
     const cached = opts?.force ? null : readAnalysisCache(lat, lng)
     analysisPerformanceRef.current = {
       runId,
@@ -3040,6 +3040,11 @@ function MapPage() {
       }))
     })
   }, [])
+
+  const rerunLocationChecks = useCallback(() => {
+    const loc = targetLocationRef.current
+    if (loc) runLocationAnalysis(loc.lat, loc.lng, { force: true })
+  }, [runLocationAnalysis])
 
   const retryCostco = useCallback(async () => {
     const target = targetLocationRef.current
@@ -5863,11 +5868,11 @@ function MapPage() {
               className="analysis-progress-strip"
               role="status"
               aria-live="polite"
-              aria-label={`Analyzing area, ${analysisDoneCount} of ${ANALYSIS_CHECKS.length} categories ready`}
+              aria-label={`Checking this location: ${analysisDoneCount} of ${ANALYSIS_CHECKS.length} checks finished`}
             >
               <div className="analysis-progress-strip-fill" style={{ width: `${pct}%` }} />
               <span className="analysis-progress-strip-text">
-                Analyzing area · <strong>{analysisDoneCount}</strong> of {ANALYSIS_CHECKS.length} ready
+                Checking location · <strong>{analysisDoneCount}</strong> of {ANALYSIS_CHECKS.length} finished
               </span>
             </div>
           )
@@ -5886,7 +5891,7 @@ function MapPage() {
                 className="retry-button"
                 onClick={retryAnalysis}
               >
-                Retry
+                Retry location lookup
               </button>}
               <button
                 className="retry-button retry-button-secondary"
@@ -5971,7 +5976,7 @@ function MapPage() {
           {(() => {
             if (analysisComplete || !analysisHasStarted) return null
             return (
-              <span className="fab-progress-badge" aria-label={`${analysisDoneCount} of ${ANALYSIS_CHECKS.length} ready`}>
+              <span className="fab-progress-badge" aria-label={`${analysisDoneCount} of ${ANALYSIS_CHECKS.length} checks finished`}>
                 {analysisDoneCount}/{ANALYSIS_CHECKS.length}
               </span>
             )
@@ -6753,8 +6758,8 @@ function MapPage() {
         </div>
         <p className="analysis-report-progress" role="status">
           {!analysisComplete
-            ? `${analysisDoneCount} of ${ANALYSIS_CHECKS.length} checks finished. Findings appear as checks finish.`
-            : `${ANALYSIS_CHECKS.length} of ${ANALYSIS_CHECKS.length} checks finished. See findings and any data gaps below.`}
+            ? `Checking this location: ${analysisDoneCount} of ${ANALYSIS_CHECKS.length} checks finished.`
+            : `All ${ANALYSIS_CHECKS.length} checks finished.`}
         </p>
         <div className="analysis-content">
           <AnalysisReportCards
@@ -6769,6 +6774,7 @@ function MapPage() {
             showClearLayers={showClearLayers}
             setShowClearLayers={setShowClearLayers}
             retryCostco={retryCostco}
+            rerunLocationChecks={rerunLocationChecks}
           />
         </div>
         {!analysisResults.loading && (() => {
@@ -6783,7 +6789,7 @@ function MapPage() {
                 {!analysisComplete || pending.length > 0
                   ? 'Checks still in progress. The score may change.'
                   : unavailable > 0
-                    ? `${unavailable} of ${ANALYSIS_CHECKS.length} checks lack data. Verify these before relying on the score.`
+                    ? `The score uses only available data. Review ${unavailable === 1 ? 'the check' : `the ${unavailable} checks`} without data before relying on it.`
                     : `Data available for all ${ANALYSIS_CHECKS.length} checks.`}
               </p>
               <div className="analysis-score-heading">
@@ -6828,10 +6834,9 @@ function MapPage() {
               </details>
               <details className="analysis-action-group">
                 <summary>More</summary>
-                <button type="button" className="analysis-action-btn" onClick={() => {
-                  const loc = targetLocationRef.current
-                  if (loc) runLocationAnalysis(loc.lat, loc.lng, { force: true })
-                }}>Re-analyze</button>
+                <button type="button" className="analysis-action-btn" onClick={rerunLocationChecks}>
+                  Run all checks again
+                </button>
                 <button type="button" className="analysis-action-btn" onClick={() => setShowAbout(true)}>About LandRecon</button>
                 <button type="button" className="analysis-action-btn" onClick={replayTour}>Take a quick tour</button>
               </details>
@@ -6844,49 +6849,6 @@ function MapPage() {
             )}
           </div>
         )}
-        {!analysisResults.loading && (() => {
-          const failed: string[] = []
-          if (analysisResults.noiseError) failed.push('Airport noise')
-          if (analysisResults.superfundError) failed.push('Superfund sites')
-          if (analysisResults.dataCenterError) failed.push('Data centers')
-          if (analysisResults.costcoError) failed.push('Costco')
-          if (analysisResults.erError) failed.push('Emergency room')
-          if (analysisResults.crowdError) failed.push('Crowd magnets')
-          if (analysisResults.railroadError) failed.push('Railroad')
-          if (analysisResults.floodError) failed.push('Flood zone')
-          if (analysisResults.wildfireError) failed.push('Wildfire')
-          if (analysisResults.seismicError) failed.push('Seismic')
-          if (analysisResults.tornadoError) failed.push('Tornado')
-          if (failed.length === 0) return null
-          const list = failed.length === 1
-            ? failed[0]
-            : failed.length === 2
-              ? `${failed[0]} and ${failed[1]}`
-              : `${failed.slice(0, -1).join(', ')}, and ${failed[failed.length - 1]}`
-          const requiresReload = analysisResults.noiseError
-          return (
-            <div className="analysis-error-banner" role="alert">
-              <span className="analysis-error-banner-icon" aria-hidden="true">⚠️</span>
-              <span className="analysis-error-banner-text">
-                {failed.length === 1 ? 'A check couldn’t complete' : 'Some checks couldn’t complete'} ({list}). Results may be incomplete.
-              </span>
-              <button
-                type="button"
-                className="analysis-error-banner-btn"
-                onClick={() => {
-                  if (requiresReload) {
-                    window.location.reload()
-                    return
-                  }
-                  const loc = targetLocationRef.current
-                  dbg('analysis', `Re-run requested from error banner (${failed.length} failed check(s): ${list})`)
-                  if (loc) runLocationAnalysis(loc.lat, loc.lng, { force: true })
-                }}
-                disabled={status !== 'ready' || analysisResults.loading}
-              >{requiresReload ? 'Reload' : 'Re-run'}</button>
-            </div>
-          )
-        })()}
       </aside>
 
       {showAbout && (
@@ -7087,6 +7049,7 @@ type AnalysisReportCardsProps = {
   showClearLayers: boolean
   setShowClearLayers: React.Dispatch<React.SetStateAction<boolean>>
   retryCostco: () => void
+  rerunLocationChecks: () => void
 }
 
 // Extracted from MapPage's render so the report-card tree is a memoized
@@ -7107,6 +7070,7 @@ function AnalysisReportCardsInner({
   showClearLayers,
   setShowClearLayers,
   retryCostco,
+  rerunLocationChecks,
 }: AnalysisReportCardsProps) {
             type CardDesc = { key: string; severity: SeverityLevel | 'pending' | 'unavailable' | 'nearby' | 'optional'; node: React.ReactNode }
             const cards: CardDesc[] = []
@@ -7545,6 +7509,8 @@ function AnalysisReportCardsInner({
 
             const findings = ['danger', 'warning', 'nearby'].flatMap((severity) => cards.filter((c) => c.severity === severity))
             const unavailable = cards.filter((c) => c.severity === 'unavailable')
+            const showRecovery = !analysisResults.loading && unavailable.some(({ key }) => key !== 'broadband' && key !== 'commute')
+            const requiresReload = analysisResults.noiseError
             const pending = cards.filter((c) => c.severity === 'pending')
             const cleared = cards.filter((c) => c.severity === 'clear' || c.severity === 'good')
 
@@ -7557,8 +7523,25 @@ function AnalysisReportCardsInner({
                   </div>
                 )}
                 {findings.map((c) => c.node)}
-                {unavailable.length > 0 && <div className="analysis-group-head">Data unavailable</div>}
+                {unavailable.length > 0 && <div className="analysis-group-head"><h3>Data unavailable</h3></div>}
                 {unavailable.map((c) => c.node)}
+                {showRecovery && (
+                  <div className="analysis-error-banner">
+                    <p className="analysis-error-banner-text" id="report-recovery-description" role="alert">
+                      {requiresReload
+                        ? 'Airport noise data didn’t load. Reload the page to try again.'
+                        : 'Running all checks again clears the current results until new ones arrive.'}
+                    </p>
+                    <button
+                      type="button"
+                      className="analysis-error-banner-btn"
+                      aria-describedby="report-recovery-description"
+                      onClick={requiresReload ? () => window.location.reload() : rerunLocationChecks}
+                    >
+                      {requiresReload ? 'Reload page' : 'Run all checks again'}
+                    </button>
+                  </div>
+                )}
                 {pending.length > 0 && (
                   <details className="analysis-check-group">
                     <summary className="analysis-clear-toggle">Checks in progress ({pending.length})</summary>

@@ -71,9 +71,11 @@ alters scores. For every factor the report shows:
 
 The on-screen report shows check coverage and the largest supported score
 drivers next to the grade. It groups findings, unavailable data, and checks
-still in progress separately from completed checks with no flags. Open **How
-this score is calculated** for the detailed rules. A proximity finding is not
-a measurement of exposure or local impact. Saving is gated until every
+still in progress separately from completed checks with no flags.
+**Run all checks again** clears the current results until new ones arrive.
+If airport noise data fails to load, choose **Reload page** to retry it.
+Open **How this score is calculated** for the detailed rules. A proximity
+finding is not a measurement of exposure or local impact. Saving is gated until every
 analysis check completes, so each saved snapshot's grade, breakdown, and evidence
 are trustworthy. Saved evidence persists with the analysis; legacy records saved
 before this feature show "Evidence details unavailable for this saved analysis.
