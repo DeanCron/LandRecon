@@ -23,6 +23,10 @@ emptyNoiseArchive[7] = 3
 emptyNoiseArchive.writeBigUInt64LE(127n, 8)
 emptyNoiseArchive.writeBigUInt64LE(1n, 16)
 emptyNoiseArchive[97] = 1
+const checkTouchTarget = async (control, description) => {
+  const box = await control.boundingBox()
+  assert.ok(box && box.width >= 44 && box.height >= 44, `${description} must be at least 44x44`)
+}
 try {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, geolocation: fix, permissions: ['geolocation'] })
   const requests = []
@@ -32,7 +36,8 @@ try {
   let noiseUnavailable = false
   let costcoAvailable = false
   let costcoRequests = 0
-  let costcoResponseGate
+  const initialCostcoResponse = Promise.withResolvers()
+  let costcoResponseGate = initialCostcoResponse.promise
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url())
     if (url.pathname.includes('/search/2/search/')) {
@@ -74,12 +79,18 @@ try {
   if (artifacts) await mkdir(artifacts, { recursive: true })
   page.on('pageerror', (error) => errors.push(error.stack ?? error.message))
   await page.goto(base)
-  const addressInput = page.getByRole('combobox', { name: 'U.S. address to analyze' })
-  await page.getByRole('button', { name: 'Run neighborhood report' }).waitFor()
-  await page.getByRole('button', { name: 'What is LandRecon?' }).click()
+  const home = page.getByRole('main')
+  const addressInput = home.getByRole('combobox', { name: 'U.S. address to analyze' })
+  await home.getByRole('heading', { level: 1, name: 'Land Recon' }).waitFor()
+  await home.getByRole('button', { name: 'Run neighborhood report' }).waitFor()
+  const homeAbout = page.getByRole('button', { name: 'What is LandRecon?' })
+  await checkTouchTarget(homeAbout, 'Home About action')
+  await checkTouchTarget(page.getByRole('button', { name: 'Privacy' }), 'Home Privacy action')
+  await homeAbout.click()
   const about = page.getByRole('dialog', { name: 'About LandRecon' })
   const superfundCopy = (dialog) => dialog.getByRole('listitem').filter({ hasText: 'Superfund Sites' }).innerText()
   const homeSuperfundCopy = await superfundCopy(about)
+  await checkTouchTarget(about.getByRole('button', { name: 'Close About' }), 'Home About close')
   await page.keyboard.press('Escape')
   await addressInput.fill('350 5th Ave')
   const firstAddress = page.getByRole('option').first()
@@ -90,26 +101,33 @@ try {
   assert.equal(await addressInput.getAttribute('aria-activedescendant'), await firstAddress.getAttribute('id'))
   await addressInput.fill('')
   const homeLocate = page.getByRole('button', { name: 'Score my location', exact: true })
-  const box = await homeLocate.boundingBox()
-  assert.ok(box && box.width >= 44 && box.height >= 44, 'Home location action must be at least 44x44')
+  await checkTouchTarget(homeLocate, 'Home location action')
   await homeLocate.click()
   await page.waitForURL('**/map')
-  await page.locator('.analysis-location-context').waitFor({ state: 'visible', timeout: 60000 })
-  assert.match(await page.locator('.analysis-location-context').innerText(), /accuracy radius 18 m/)
+  const report = page.locator('.analysis-panel')
+  const location = report.locator('.analysis-location-context')
+  const progress = report.getByRole('status').filter({ hasText: /checks finished|Searching for nearby Costcos/ })
+  const score = report.locator('.analysis-score-bar')
+  const dataCenters = report.getByRole('button', { name: /Data Centers.*Impacts not measured/ })
+  await location.waitFor({ state: 'visible', timeout: 60000 })
+  assert.match(await location.innerText(), /accuracy radius 18 m/)
   for (const key of ['address', 'lat', 'lng', 'accuracy', 'capturedAt', 'locationLabel']) {
     assert.equal(new URL(page.url()).searchParams.has(key), false)
   }
   assert.equal(requests.filter((url) => url.includes('/geocode/')).length, 0, 'GPS must never forward-geocode the label')
+  await dataCenters.waitFor()
+  assert.match(await progress.innerText(), /Checking this location/)
+  assert.equal(await score.count(), 0, 'Completed findings are visible without an in-progress grade')
+  initialCostcoResponse.resolve()
   await page.waitForFunction(() => document.querySelector('.analysis-save-btn:enabled'), null, { timeout: 90000 })
   assert.ok(requests.some((url) => {
     const text = decodeURIComponent(url)
     return !text.includes('/reverseGeocode/') && text.includes(String(fix.latitude)) && text.includes(String(fix.longitude))
   }), 'Analysis providers must receive the original GPS coordinates')
 
-  const report = page.locator('.analysis-panel')
-  const progress = report.getByRole('status').filter({ hasText: /checks finished|Searching for nearby Costcos/ })
   assert.equal(await page.locator('.tour-overlay').count(), 0)
-  assert.match(await report.locator('.analysis-score-coverage').innerText(), /score uses only available data/)
+  assert.match(await score.innerText(), /Not a safety rating/)
+  assert.match(await score.locator('.analysis-score-coverage').innerText(), /[1-9]\d* checks? unavailable · Available data only/)
   assert.match(await report.locator('.analysis-report-progress').innerText(), /All 12 checks finished/)
   assert.match(await report.locator('.analysis-score-drivers').innerText(), /Data Centers/)
   const unavailable = report.getByRole('button', { name: /Superfund data unavailable/ })
@@ -120,16 +138,13 @@ try {
   await retryAll.waitFor()
   assert.match(await retryAll.getAttribute('aria-describedby'), /report-recovery-description/)
   assert.match(await recovery.getByRole('alert').innerText(), /clears the current results/)
-  const dataCenters = report.getByRole('button', { name: /Data Centers.*Impacts not measured/ })
   assert.match(await dataCenters.locator('..').getAttribute('class'), /\bnearby\b/)
   assert.ok(await report.evaluate((panel) => {
-    const progress = panel.querySelector('.analysis-report-progress')
-    const findings = panel.querySelector('.analysis-content')
-    const score = panel.querySelector('.analysis-score-bar')
-    const tools = panel.querySelector('.analysis-report-tools')
-    return [progress, findings, score, tools].slice(1).every((el, i) =>
-      [progress, findings, score][i].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
-  }), 'Progress and findings must precede the score and tools')
+    const sections = ['.analysis-location-context', '.analysis-report-progress', '.analysis-score-bar', '.analysis-content', '.analysis-report-tools']
+      .map((selector) => panel.querySelector(selector))
+    return sections.slice(1).every((el, i) =>
+      sections[i].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+  }), 'The location and progress precede the score, then findings and tools')
   const noFlags = report.getByRole('button', { name: /checks? with no flags/ })
   const displayedCount = Number((await noFlags.innerText()).match(/\d+/)?.[0])
   await noFlags.click()
@@ -157,9 +172,11 @@ try {
   await costcoRetry.press('Enter')
   await progress.filter({ hasText: 'Searching for nearby Costcos' }).waitFor()
   assert.equal(await costcoRetry.count(), 0, 'The old retry button is removed while the lookup runs')
+  assert.equal(await score.count(), 0, 'A score-affecting retry shows progress instead of a grade')
   assert.equal(await progress.evaluate((el) => el === document.activeElement), true, 'Focus moves to the pending lookup status')
   costcoResponse.resolve()
   await costcoRetry.waitFor()
+  await score.waitFor()
   assert.ok(costcoRequests > costcoRequestsBeforeRetry, 'The inline retry should run the Costco lookup')
   assert.equal(await progress.evaluate((el) => el === document.activeElement), true, 'Focus stays on the report when the retry fails')
   await page.keyboard.press('Tab')
@@ -168,6 +185,7 @@ try {
   await report.getByText('More', { exact: true }).click()
   await report.getByRole('button', { name: 'About LandRecon' }).click()
   assert.equal(await superfundCopy(about), homeSuperfundCopy, 'Home and report About must describe the same Superfund coverage')
+  await checkTouchTarget(about.getByRole('button', { name: 'Close About' }), 'Report About close')
   await page.keyboard.press('Escape')
   const tourTrigger = report.getByRole('button', { name: 'Take a quick tour' })
   await tourTrigger.focus()
@@ -182,6 +200,15 @@ try {
   for (const [width, height] of [[320, 568], [375, 667], [390, 844], [844, 390], [1280, 800]]) {
     await page.setViewportSize({ width, height })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `No page overflow at ${width}px`)
+    if (width === 320 || width === 390 || width === 1280) {
+      assert.ok(await score.locator('.analysis-grade').evaluate((el) => {
+        const panel = el.closest('.analysis-panel')
+        panel.scrollTop = 0
+        const grade = el.getBoundingClientRect()
+        const bounds = panel.getBoundingClientRect()
+        return grade.top >= bounds.top && grade.bottom <= Math.min(bounds.bottom, innerHeight)
+      }), `The grade is visible without scrolling the report at ${width}px`)
+    }
     assert.ok(await recovery.evaluate((el) => el.clientWidth >= el.parentElement.clientWidth - 2),
       `Recovery should span the findings grid at ${width}px`)
     for (const selector of ['.map-score-location', '.analysis-action-btn', '.analysis-close', '.analysis-score-disclosure', '.analysis-error-banner-btn', '.analysis-card-retry']) {
@@ -190,6 +217,32 @@ try {
         const rect = await action.boundingBox()
         assert.ok(rect && rect.width >= 44 && rect.height >= 44, `${selector} must be at least 44x44 at ${width}px`)
       }
+    }
+    for (const trigger of await report.locator('.analysis-action-group > summary').all()) {
+      await report.evaluate((panel) => { panel.scrollTop = panel.scrollHeight })
+      const label = await trigger.innerText()
+      const group = trigger.locator('..')
+      await trigger.press('Enter')
+      await page.waitForFunction(() => {
+        const open = document.querySelector('.analysis-action-group[open]')
+        const panel = open?.closest('.analysis-panel')
+        if (!panel) return false
+        const header = panel.querySelector('.analysis-header').getBoundingClientRect()
+        const bottom = Math.min(panel.getBoundingClientRect().bottom, innerHeight)
+        return [...open.querySelectorAll('summary, button')].every((action) => {
+          const bounds = action.getBoundingClientRect()
+          return bounds.top >= header.bottom && bounds.bottom <= bottom
+        })
+      }, null, { timeout: 5000 })
+      assert.equal(await trigger.evaluate((el) => el === document.activeElement), true, `${label} keeps focus on the trigger`)
+      const touchLayout = width <= 768
+      for (const action of [trigger, ...await group.getByRole('button').all()]) {
+        const bounds = await action.boundingBox()
+        assert.ok(bounds && bounds.width >= 44 && (touchLayout ? bounds.height >= 44 : bounds.height >= 32 && bounds.height < 44),
+          `${label} uses the appropriate target size at ${width}px`)
+      }
+      await trigger.press('Enter')
+      await group.locator('button').first().waitFor({ state: 'hidden' })
     }
     const last = page.locator('.analysis-content').locator('button').last()
     await last.scrollIntoViewIfNeeded()
@@ -212,6 +265,19 @@ try {
       root.style.fontSize = previous
     }
   }), 'Recovery copy must fit at 200% text size in a 320px viewport')
+  assert.ok(await report.locator('.analysis-card.unavailable .analysis-detail strong').evaluateAll((titles) => {
+    const root = document.documentElement
+    const previous = root.style.fontSize
+    const allReadable = () => titles.length > 0 && titles.every((title) =>
+      title.clientWidth > 0 && title.scrollWidth <= title.clientWidth && title.scrollHeight <= title.clientHeight)
+    try {
+      if (!allReadable()) return false
+      root.style.fontSize = '200%'
+      return allReadable()
+    } finally {
+      root.style.fontSize = previous
+    }
+  }), 'Unavailable-check titles should fit at 320px at default and doubled text sizes')
 
   await page.setViewportSize({ width: 390, height: 844 })
   const superfundRequestsBeforeRetry = superfundRequests
@@ -220,14 +286,17 @@ try {
   await page.keyboard.press('Enter')
   await unavailable.waitFor({ state: 'detached' })
   await progress.filter({ hasText: 'All 12 checks finished.' }).waitFor()
+  await score.waitFor()
   assert.equal(await progress.evaluate((el) => el === document.activeElement), true, 'Focus stays on the progress after a full retry')
   assert.ok(superfundRequests > superfundRequestsBeforeRetry, 'Running all checks again must retry the failed provider')
   assert.equal(await unavailable.count(), 0)
 
   await costcoDisclosure.press('Enter')
-  await breakdown.getByRole('button', { name: 'Retry Costco search' }).waitFor()
+  const detailRetry = breakdown.getByRole('button', { name: 'Retry Costco search' })
+  await detailRetry.waitFor()
+  await checkTouchTarget(detailRetry, 'Costco detail retry')
   costcoAvailable = true
-  await breakdown.getByRole('button', { name: 'Retry Costco search' }).press('Enter')
+  await detailRetry.press('Enter')
   await breakdown.getByText(/No Costco found within/).waitFor()
   assert.equal(await breakdown.locator('[data-dialog-focus]').evaluate((el) => el === document.activeElement), true)
   await page.keyboard.press('Escape')
