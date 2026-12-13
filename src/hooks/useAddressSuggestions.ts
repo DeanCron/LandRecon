@@ -1,30 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { dbg } from '../utils/debug'
+import { rankAddressSuggestions, type TomTomSuggestion } from '../utils/addressSuggestions'
 
 const TOMTOM_API_KEY = import.meta.env.VITE_TOMTOM_API_KEY || ''
-
-export interface TomTomSuggestion {
-  id: string
-  type: string
-  address: {
-    streetNumber?: string
-    streetName?: string
-    municipality?: string
-    countrySubdivision?: string
-    postalCode?: string
-    freeformAddress?: string
-  }
-  position?: { lat: number; lon: number }
-}
-
-export function formatTomTomAddress(s: TomTomSuggestion): string {
-  const a = s.address
-  if (!a) return ''
-  const street = [a.streetNumber, a.streetName].filter(Boolean).join(' ')
-  const parts = [street, a.municipality, a.countrySubdivision].filter(Boolean)
-  if (a.postalCode) parts.push(a.postalCode)
-  return parts.join(', ') || a.freeformAddress || ''
-}
 
 // Debounced TomTom typeahead. Superseded requests are aborted so a slower,
 // older response can never overwrite the suggestions for a newer query.
@@ -52,11 +30,10 @@ export function useAddressSuggestions() {
 
   const fetchSuggestions = useCallback((query: string) => {
     cancelPending()
-    if (query.length < 3) {
-      setSuggestions([])
-      setShowSuggestions(false)
-      return
-    }
+    setSuggestions([])
+    setShowSuggestions(false)
+    setActiveIndex(-1)
+    if (query.trim().length < 3 || !TOMTOM_API_KEY) return
     debounceRef.current = setTimeout(async () => {
       const controller = new AbortController()
       abortRef.current = controller
@@ -67,7 +44,7 @@ export function useAddressSuggestions() {
         if (!res.ok) throw new Error(`Suggestions failed: ${res.status}`)
         const data = await res.json()
         if (controller.signal.aborted) return
-        const results: TomTomSuggestion[] = data.results || []
+        const results = rankAddressSuggestions(query, data.results || [])
         dbg('geocode', `Got ${results.length} suggestions`)
         setSuggestions(results)
         setShowSuggestions(results.length > 0)

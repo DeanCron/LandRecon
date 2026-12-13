@@ -1,4 +1,6 @@
 import type { TDocumentDefinitions } from 'pdfmake/interfaces'
+import { buildReconPdfDocDefinition, reconPdfFilename, type ReconPdfInput } from './reconPdf'
+import { fetchStaticMapDataUrl, type StaticMapOptions } from './staticMap'
 
 type PdfMakeLike = {
   vfs?: unknown
@@ -14,4 +16,11 @@ export async function downloadReconPdf(doc: TDocumentDefinitions, filename: stri
   const vfs = (hasOwn('vfs') ? fonts.vfs : undefined) ?? (hasOwn('default') ? fonts.default?.vfs : undefined) ?? (hasOwn('pdfMake') ? fonts.pdfMake?.vfs : undefined)
   if (vfs) pdfMake.vfs = vfs
   pdfMake.createPdf(doc).download(filename)
+}
+
+export async function exportReconReport(input: Omit<ReconPdfInput, 'date' | 'mapDataUrl'>, map: StaticMapOptions | null) {
+  const mapDataUrl = map ? await fetchStaticMapDataUrl(map) : null
+  const date = new Date()
+  const doc = buildReconPdfDocDefinition({ ...input, date, mapDataUrl })
+  await downloadReconPdf(doc, reconPdfFilename(input.address, date))
 }

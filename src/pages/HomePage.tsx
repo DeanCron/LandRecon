@@ -15,6 +15,8 @@ import { trackEvent } from '../utils/analytics'
 import { rememberMapAddress, rememberMapGps } from '../utils/mapAddressState'
 import { useCurrentLocation } from '../hooks/useCurrentLocation'
 import { useModalDialog } from '../hooks/useModalDialog'
+import { useAddressSuggestions } from '../hooks/useAddressSuggestions'
+import { addressSuggestionLines, formatTomTomAddress, type TomTomSuggestion } from '../utils/addressSuggestions'
 import { locationIdentity } from '../utils/locationTarget'
 import { savedAnalysisState } from '../map/savedAnalyses'
 import { prefetchMapAnalysis, prefetchMapPage } from './mapPageLoader'
@@ -22,39 +24,9 @@ import './HomePage.css'
 
 const TOMTOM_API_KEY = import.meta.env.VITE_TOMTOM_API_KEY || ''
 
-interface TomTomResult {
-  id: string
-  type: string
-  address: {
-    streetNumber?: string
-    streetName?: string
-    municipality?: string
-    countrySubdivision?: string
-    postalCode?: string
-    freeformAddress?: string
-  }
-}
-
-interface Suggestion {
-  id: string
-  display: string
-  raw: TomTomResult
-}
-
-function formatTomTomResult(r: TomTomResult): string {
-  const a = r.address
-  if (!a) return ''
-  const street = [a.streetNumber, a.streetName].filter(Boolean).join(' ')
-  const parts = [street, a.municipality, a.countrySubdivision].filter(Boolean)
-  if (a.postalCode) parts.push(a.postalCode)
-  return parts.join(', ') || a.freeformAddress || ''
-}
-
 function HomePage() {
   const [address, setAddress] = useState('')
-  const [suggestions, setSuggestions] = useState<Suggestion[]>([])
-  const [showSuggestions, setShowSuggestions] = useState(false)
-  const [activeIndex, setActiveIndex] = useState(-1)
+  const { suggestions, showSuggestions, setShowSuggestions, activeIndex, setActiveIndex, fetchSuggestions, clearSuggestions } = useAddressSuggestions()
   const [showAbout, setShowAbout] = useState(false)
   const [showPrivacy, setShowPrivacy] = useState(false)
   const [recent, setRecent] = useState<RecentSearch[]>(() => loadRecentSearches())
@@ -107,8 +79,6 @@ function HomePage() {
     clearRecentSearches()
     setRecent([])
   }
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const suggestAbortRef = useRef<AbortController | null>(null)
   const wrapperRef = useRef<HTMLDivElement>(null)
   const recentRef = useRef<HTMLDivElement>(null)
 
@@ -124,47 +94,11 @@ function HomePage() {
     document.addEventListener('mousedown', handleClickOutside)
     return () => {
       document.removeEventListener('mousedown', handleClickOutside)
-      if (debounceRef.current) clearTimeout(debounceRef.current)
-      suggestAbortRef.current?.abort()
     }
-  }, [])
+  }, [setShowSuggestions])
 
   const aboutDialogRef = useModalDialog(showAbout, () => setShowAbout(false))
   const privacyDialogRef = useModalDialog(showPrivacy, () => setShowPrivacy(false))
-
-  const fetchSuggestions = (query: string) => {
-    if (debounceRef.current) clearTimeout(debounceRef.current)
-    suggestAbortRef.current?.abort()
-    if (query.length < 3 || !TOMTOM_API_KEY) {
-      setSuggestions([])
-      setShowSuggestions(false)
-      return
-    }
-    debounceRef.current = setTimeout(async () => {
-      const controller = new AbortController()
-      suggestAbortRef.current = controller
-      try {
-        const url = `https://api.tomtom.com/search/2/search/${encodeURIComponent(query)}.json?key=${TOMTOM_API_KEY}&countrySet=US&typeahead=true&limit=5&language=en-US`
-        const res = await fetch(url, { signal: controller.signal })
-        if (!res.ok) throw new Error(`Suggestions failed: ${res.status}`)
-        const data = await res.json()
-        if (controller.signal.aborted) return
-        const results: TomTomResult[] = data.results || []
-        const mapped: Suggestion[] = results.map((r) => ({
-          id: r.id,
-          display: formatTomTomResult(r),
-          raw: r,
-        }))
-        setSuggestions(mapped)
-        setShowSuggestions(mapped.length > 0)
-        setActiveIndex(-1)
-      } catch {
-        if (controller.signal.aborted) return
-        setSuggestions([])
-        setShowSuggestions(false)
-      }
-    }, 300)
-  }
 
   const handleInputChange = (value: string) => {
     cancelLocate()
@@ -173,10 +107,9 @@ function HomePage() {
     fetchSuggestions(value)
   }
 
-  const selectSuggestion = (suggestion: Suggestion) => {
-    setAddress(suggestion.display)
-    setShowSuggestions(false)
-    setSuggestions([])
+  const selectSuggestion = (suggestion: TomTomSuggestion) => {
+    setAddress(formatTomTomAddress(suggestion))
+    clearSuggestions()
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -271,7 +204,9 @@ function HomePage() {
             )}
             {showSuggestions && (
               <ul className="suggestions-list" id="home-suggestions" role="listbox">
-                {suggestions.map((s, i) => (
+                {suggestions.map((s, i) => {
+                  const { primary, secondary } = addressSuggestionLines(s)
+                  return (
                   <li
                     key={s.id}
                     role="option"
@@ -284,9 +219,13 @@ function HomePage() {
                       <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
                       <circle cx="12" cy="10" r="3" />
                     </svg>
-                    {s.display}
+                    <span className="address-suggestion-label">
+                      <strong>{primary}</strong>
+                      {secondary && <span>{secondary}</span>}
+                    </span>
                   </li>
-                ))}
+                  )
+                })}
               </ul>
             )}
           </div>

@@ -12,16 +12,8 @@ import { tornadoSeverity } from '../map/tornado'
 import { wildfireSeverity } from '../map/wildfire'
 import { COSTCO_ANALYSIS_RADIUS_MI, ER_ANALYSIS_RADIUS_MI, SUPERFUND_ANALYSIS_RADIUS_MI } from '../map/analysisConfig'
 import { NPL_STATUS_INFO } from '../map/analysisPresentation'
-import type { AnalysisDetail, AnalysisResults } from '../map/analysisTypes'
+import type { AnalysisDetail, AnalysisResults, LocationGradeFactorLabel } from '../map/analysisTypes'
 import { FactorEvidence } from './FactorEvidence'
-
-const GRADE_DESCRIPTIONS: Record<string, string> = {
-  A: 'Based on the data we could check, this location shows few environmental or infrastructure concerns. This is a screening result, not a guarantee. Verify on site and with local records.',
-  B: 'Based on the data we could check, this location looks generally favorable with minor concerns in one or two categories. Verify flagged items before deciding.',
-  C: 'Based on the data we could check, this location has a mix of favorable and concerning factors. Investigate the flagged categories before making a decision.',
-  D: 'Based on the data we could check, this location has notable concerns across multiple categories that may affect quality of life, property value, or health. Investigate before proceeding.',
-  F: 'Based on the data we could check, this location has significant concerns across most categories. Multiple high-severity issues were detected. Investigate thoroughly before proceeding.',
-}
 
 const SCORE_EXPLANATIONS: Record<string, Record<'clear' | 'warning' | 'danger', string>> = {
   'Airport Noise': {
@@ -30,9 +22,9 @@ const SCORE_EXPLANATIONS: Record<string, Record<'clear' | 'warning' | 'danger', 
     danger: 'This location is within a high noise zone (65+ dB, 24-hour average). Expect frequent, noticeable aircraft noise that may affect outdoor activities and sleep quality.',
   },
   'Superfund Sites': {
-    clear: `No EPA Superfund sites were found within ${SUPERFUND_ANALYSIS_RADIUS_MI} miles. This area is clear of known hazardous waste cleanup activity.`,
-    warning: 'A small number of Superfund sites are nearby. Residual risk may be limited, but due diligence is recommended.',
-    danger: `One or more active Superfund sites are within ${SUPERFUND_ANALYSIS_RADIUS_MI} miles. Active sites may pose environmental or health risks and could affect property values.`,
+    clear: `No EPA-listed Superfund sites were found within ${SUPERFUND_ANALYSIS_RADIUS_MI} miles. This check does not rule out other contamination.`,
+    warning: 'EPA records show nearby sites marked deleted. Check their cleanup history and any remaining restrictions.',
+    danger: `At least one site within ${SUPERFUND_ANALYSIS_RADIUS_MI} miles is not marked deleted. Check EPA records for cleanup status and advisories; distance alone does not measure exposure.`,
   },
   'Emergency Room': {
     clear: 'An emergency room is within close range. Quick access to emergency medical care is a significant safety advantage for this location.',
@@ -40,9 +32,9 @@ const SCORE_EXPLANATIONS: Record<string, Record<'clear' | 'warning' | 'danger', 
     danger: 'No emergency room was found nearby. Longer travel times to emergency care could be a concern, especially for families or elderly residents.',
   },
   'Data Centers': {
-    clear: 'No data centers were detected nearby. This area is clear of associated concerns like noise from cooling systems or heavy truck traffic.',
-    warning: 'A few data centers are nearby. Minor impacts from generator testing, backup diesel operations, or increased traffic are possible.',
-    danger: 'Multiple data centers are near this location. Expect potential noise from industrial cooling, periodic generator testing, and increased commercial vehicle traffic.',
+    clear: `No data centers were listed within ${DATA_CENTER_ANALYSIS_RADIUS_MI} miles in the dataset.`,
+    warning: 'One or two facilities were listed nearby. The check counts facilities; it does not measure noise or traffic.',
+    danger: 'Three or more facilities were listed nearby. The count raises the score penalty, but does not measure noise or traffic.',
   },
   'Crowd Magnets': {
     clear: `No major venues, stadiums, or arenas were found within ${CROWD_ANALYSIS_RADIUS_MI} miles. Expect normal traffic patterns without event-driven surges.`,
@@ -79,6 +71,7 @@ const SCORE_EXPLANATIONS: Record<string, Record<'clear' | 'warning' | 'danger', 
 interface AnalysisDetailPanelProps {
   analysisDetail: AnalysisDetail
   analysisResults: AnalysisResults
+  pendingFactors?: readonly LocationGradeFactorLabel[]
   address: string
   workAddress: WorkAddress | null
   workAddressEditing: boolean
@@ -88,7 +81,6 @@ interface AnalysisDetailPanelProps {
   commuteLoading: boolean
   commuteResult: CommuteEstimate | null
   setAnalysisDetail: Dispatch<SetStateAction<AnalysisDetail>>
-  setShowScoreBreakdown: Dispatch<SetStateAction<boolean>>
   setWorkAddressDraft: Dispatch<SetStateAction<string>>
   setWorkAddressInputError: Dispatch<SetStateAction<string | null>>
   setWorkAddressEditing: Dispatch<SetStateAction<boolean>>
@@ -100,6 +92,7 @@ interface AnalysisDetailPanelProps {
 export default function AnalysisDetailPanel({
   analysisDetail,
   analysisResults,
+  pendingFactors = [],
   address,
   workAddress,
   workAddressEditing,
@@ -109,7 +102,6 @@ export default function AnalysisDetailPanel({
   commuteLoading,
   commuteResult,
   setAnalysisDetail,
-  setShowScoreBreakdown,
   setWorkAddressDraft,
   setWorkAddressInputError,
   setWorkAddressEditing,
@@ -138,11 +130,7 @@ export default function AnalysisDetailPanel({
                analysisDetail === 'commute' ? '🚗 Commute Time' :
                '🏢 Data Centers'}
             </strong>
-            <button className="analysis-popout-close" onClick={() => {
-              const wasScore = analysisDetail === 'score'
-              setAnalysisDetail(null)
-              if (wasScore) setShowScoreBreakdown(false)
-            }} aria-label="Close detail">×</button>
+            <button className="analysis-popout-close" onClick={() => setAnalysisDetail(null)} aria-label="Close detail">×</button>
           </div>
           <div className="analysis-popout-body">
             {analysisDetail === 'score' && (() => {
@@ -164,11 +152,11 @@ export default function AnalysisDetailPanel({
                     <div className="score-breakdown-grade-badge" style={{ '--grade-color': grade.color } as CSSProperties}>{grade.letter}</div>
                     <div className="score-breakdown-grade-info">
                       <strong>{Math.round(grade.pct * 100)}% — {grade.letter === 'A' ? 'Excellent' : grade.letter === 'B' ? 'Good' : grade.letter === 'C' ? 'Fair' : grade.letter === 'D' ? 'Poor' : 'Critical'}</strong>
-                      <p>{GRADE_DESCRIPTIONS[grade.letter]}</p>
+                      <p>This screening score combines weighted checks. It is not a safety rating. Verify flagged findings and fill data gaps before making a decision.</p>
                     </div>
                   </div>
                   <div className={`report-quality report-quality-${qualitySummaryTone(grade.quality)}`}>
-                    Data quality: {qualitySummaryText(grade.quality)}
+                    {pendingFactors.length > 0 ? 'Checks still in progress' : `Data quality: ${qualitySummaryText(grade.quality)}`}
                   </div>
                   <div className="score-breakdown-divider" />
                   {sortedBreakdown.map((b) => {
@@ -176,8 +164,12 @@ export default function AnalysisDetailPanel({
                     // visual stays correct regardless of which tier weight
                     // (1, 2, or 3) the row uses.
                     const sevKey = severityOf(b)
-                    const barColor = sevKey === 'clear' ? '#4caf50' : sevKey === 'warning' ? '#ffb300' : '#ef5350'
-                    const statusLabel = sevKey === 'clear' ? 'No concerns' : sevKey === 'warning' ? 'Minor concern' : 'Notable concern'
+                    const evidence = grade.evidence[b.label]
+                    const pending = pendingFactors.includes(b.label)
+                    const unavailable = evidence.state === 'unavailable'
+                    const proximity = b.label === 'Data Centers' || b.label === 'Crowd Magnets'
+                    const barColor = sevKey === 'clear' ? '#4caf50' : proximity ? 'var(--color-text-muted)' : sevKey === 'warning' ? '#ffb300' : '#ef5350'
+                    const statusLabel = pending ? 'Checking…' : unavailable ? 'Data unavailable' : sevKey === 'clear' ? 'No flag' : proximity ? 'Listed nearby' : sevKey === 'warning' ? 'Minor concern' : 'Notable concern'
                     const tierLabel = b.tier === 'safety' ? 'Safety' : b.tier === 'lifestyle' ? 'Lifestyle' : 'Convenience'
                     return (
                       <div className="score-breakdown-row" key={b.label}>
@@ -185,14 +177,18 @@ export default function AnalysisDetailPanel({
                           <span>{b.icon}</span>
                           <span>{b.label}</span>
                           <span className="score-breakdown-tier" title={`${tierLabel} tier · ${b.max === 1 ? 'sole factor in its tier' : `weight ${b.max} within the ${tierLabel} tier`}`}>{tierLabel}</span>
-                          <span className="score-breakdown-status" style={{ color: barColor }}>{statusLabel}</span>
+                          <span className="score-breakdown-status" style={{ color: pending || unavailable ? undefined : barColor }}>{statusLabel}</span>
                         </div>
-                        <div className="score-breakdown-bar-track">
-                          <div className="score-breakdown-bar-fill" style={{ width: `${((b.max - b.score) / b.max) * 100}%`, background: barColor }} />
-                        </div>
-                        <p className="score-breakdown-detail">{b.detail}</p>
-                        <p className="score-breakdown-explanation">{SCORE_EXPLANATIONS[b.label]?.[sevKey] || ''}</p>
-                        <FactorEvidence label={b.label} evidence={grade.evidence[b.label]} />
+                        {!pending && !unavailable && (
+                          <>
+                            <div className="score-breakdown-bar-track">
+                              <div className="score-breakdown-bar-fill" style={{ width: `${((b.max - b.score) / b.max) * 100}%`, background: barColor }} />
+                            </div>
+                            <p className="score-breakdown-detail">{b.detail}</p>
+                            <p className="score-breakdown-explanation">{SCORE_EXPLANATIONS[b.label]?.[sevKey] || ''}</p>
+                          </>
+                        )}
+                        {!pending && <FactorEvidence label={b.label} evidence={evidence} />}
                       </div>
                     )
                   })}
@@ -261,13 +257,15 @@ export default function AnalysisDetailPanel({
 
             {analysisDetail === 'superfunds' && (
               <>
-                {analysisResults.superfunds.length > 0 ? (
+                {analysisResults.superfundError ? (
+                  <p className="analysis-expand-level">Superfund data unavailable. Retry the report or check EPA records for this location.</p>
+                ) : analysisResults.superfunds.length > 0 ? (
                   <>
                     <div className="analysis-expand-rec">
                       <strong>Why this matters</strong>
                       <p>
                         EPA Superfund sites are locations contaminated with hazardous waste that pose risks to human health and the environment.
-                        Active sites may have ongoing contamination of soil, groundwater, or air, which can affect property values and health.
+                        The report checks for listed sites within {SUPERFUND_ANALYSIS_RADIUS_MI} miles. Distance alone does not measure exposure at this address.
                       </p>
                     </div>
                     <ul className="analysis-expand-list">
@@ -324,7 +322,7 @@ export default function AnalysisDetailPanel({
                       <strong>Why this matters</strong>
                       <p>
                         Superfund sites can contaminate local soil, groundwater, and air — posing health risks and reducing property values.
-                        The absence of any sites nearby is a positive indicator for this location.
+                        This search does not rule out contamination from other sources.
                       </p>
                     </div>
                   </>
@@ -560,13 +558,16 @@ export default function AnalysisDetailPanel({
 
             {analysisDetail === 'datacenters' && (
               <>
-                {analysisResults.dataCenters.length > 0 ? (
+                {analysisResults.dataCenterError ? (
+                  <p className="analysis-expand-level">Data center data unavailable. Retry the report to check for nearby facilities.</p>
+                ) : analysisResults.dataCenters.length > 0 ? (
                   <>
                     <div className="analysis-expand-rec">
                       <strong>Why this matters</strong>
                       <p>
                         Data centers can impact surrounding areas through increased traffic,
                         noise from cooling systems, and strain on local power and water resources.
+                        This check counts listed facilities within {DATA_CENTER_ANALYSIS_RADIUS_MI} miles; it does not measure those impacts.
                       </p>
                     </div>
                     <ul className="analysis-expand-list">
@@ -601,13 +602,12 @@ export default function AnalysisDetailPanel({
                   </>
                 ) : (
                   <>
-                    <p className="analysis-expand-level clear">No data centers found within {DATA_CENTER_ANALYSIS_RADIUS_MI} miles.</p>
+                    <p className="analysis-expand-level clear">No data centers listed in the dataset within {DATA_CENTER_ANALYSIS_RADIUS_MI} miles.</p>
                     <div className="analysis-expand-rec">
                       <strong>Why this matters</strong>
                       <p>
                         Data centers can impact surrounding areas through increased traffic,
                         noise from cooling systems, and strain on local power and water resources.
-                        The absence of any nearby is a positive indicator for this location.
                       </p>
                     </div>
                     <div className="analysis-expand-rec">
@@ -654,7 +654,7 @@ export default function AnalysisDetailPanel({
                   </>
                 ) : analysisResults.crowdError ? (
                   <>
-                    <p className="analysis-expand-level clear">Crowd data unavailable.</p>
+                    <p className="analysis-expand-level">Crowd data unavailable.</p>
                     <div className="analysis-expand-rec">
                       <strong>Why this matters</strong>
                       <p>
@@ -715,7 +715,7 @@ export default function AnalysisDetailPanel({
                     </>
                   ) : analysisResults.railroadError ? (
                     <>
-                      <p className="analysis-expand-level clear">Railroad data unavailable.</p>
+                      <p className="analysis-expand-level">Railroad data unavailable.</p>
                       <div className="analysis-expand-rec">
                         <strong>Why this matters</strong>
                         <p>
@@ -843,7 +843,9 @@ export default function AnalysisDetailPanel({
 
             {analysisDetail === 'er' && (
               <>
-                {analysisResults.nearestER ? (() => {
+                {analysisResults.erError ? (
+                  <p className="analysis-expand-level">ER search unavailable. Retry the report to check for emergency rooms nearby.</p>
+                ) : analysisResults.nearestER ? (() => {
                   const dist = analysisResults.nearestER.distanceMi
                   const sev = erSeverity(dist)
                   return (
@@ -911,7 +913,7 @@ export default function AnalysisDetailPanel({
               if (analysisResults.floodError) {
                 return (
                   <>
-                    <p className="analysis-expand-level clear">FEMA flood data couldn’t be loaded for this location.</p>
+                    <p className="analysis-expand-level">FEMA flood data couldn’t be loaded for this location.</p>
                     <div className="analysis-expand-rec">
                       <strong>Why this matters</strong>
                       <p>
@@ -965,7 +967,7 @@ export default function AnalysisDetailPanel({
               if (analysisResults.wildfireError) {
                 return (
                   <>
-                    <p className="analysis-expand-level clear">USFS wildfire hazard data couldn’t be loaded for this location.</p>
+                    <p className="analysis-expand-level">USFS wildfire hazard data couldn’t be loaded for this location.</p>
                     <div className="analysis-expand-rec">
                       <strong>Why this matters</strong>
                       <p>
@@ -1019,7 +1021,7 @@ export default function AnalysisDetailPanel({
               if (analysisResults.seismicError) {
                 return (
                   <>
-                    <p className="analysis-expand-level clear">USGS seismic design data couldn’t be loaded for this location (coverage is limited to the U.S.).</p>
+                    <p className="analysis-expand-level">USGS seismic design data couldn’t be loaded for this location (coverage is limited to the U.S.).</p>
                     <div className="analysis-expand-rec">
                       <strong>Why this matters</strong>
                       <p>
@@ -1073,7 +1075,7 @@ export default function AnalysisDetailPanel({
               if (analysisResults.tornadoError) {
                 return (
                   <>
-                    <p className="analysis-expand-level clear">FEMA National Risk Index tornado data couldn’t be loaded for this location (coverage is limited to the U.S.).</p>
+                    <p className="analysis-expand-level">FEMA National Risk Index tornado data couldn’t be loaded for this location (coverage is limited to the U.S.).</p>
                     <div className="analysis-expand-rec">
                       <strong>Why this matters</strong>
                       <p>
