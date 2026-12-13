@@ -7,6 +7,7 @@ import {
   crowdMagnetsSeverity,
   erSeverity,
   computeLocationGrade,
+  getTopScoreDrivers,
 } from './scoring'
 
 describe('severity helpers', () => {
@@ -105,6 +106,31 @@ function clearResults() {
 }
 
 describe('computeLocationGrade (tier-normalized)', () => {
+  it('distinguishes unavailable provider data from a completed search with no matches', () => {
+    const clear = computeLocationGrade(clearResults())
+    const missing = computeLocationGrade({ ...clearResults(), superfundError: true, dataCenterError: true })
+    expect(missing.pct).toBe(clear.pct)
+    expect(missing.quality.unavailableCount).toBe(2)
+    expect(missing.evidence['Superfund Sites'].state).toBe('unavailable')
+    expect(missing.evidence['Data Centers'].state).toBe('unavailable')
+    expect(missing.breakdown.find(({ label }) => label === 'Data Centers')?.detail).toBe('Data center data unavailable')
+  })
+
+  it('ranks supported drivers by weighted penalty and leaves out pending and unavailable checks', () => {
+    const grade = computeLocationGrade({
+      ...clearResults(),
+      noiseLevel: 65,
+      superfunds: [{ status: 'Final' }],
+      dataCenters: [{}, {}, {}],
+      nearestER: null,
+      erError: true,
+      costco: null,
+      costcoError: true,
+    })
+    expect(getTopScoreDrivers(grade, ['Airport Noise']).map(({ label }) => label))
+      .toEqual(['Data Centers', 'Superfund Sites'])
+  })
+
   it('an all-clear location scores A at 100%', () => {
     const g = computeLocationGrade(clearResults())
     expect(g.pct).toBeCloseTo(1, 5)

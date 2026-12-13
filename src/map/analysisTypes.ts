@@ -31,6 +31,7 @@ export interface AnalysisResults {
   noiseAirportCode: string | null
   noiseLoading: boolean
   noiseError: boolean
+  superfundError: boolean
   superfunds: {
     name: string
     distanceMi: number
@@ -71,6 +72,7 @@ export interface AnalysisResults {
   } | null
   costcoError: boolean
   costcoLoading: boolean
+  dataCenterError: boolean
   dataCenters: {
     name: string
     city: string
@@ -141,10 +143,12 @@ export type LocationGradeInput = {
   noiseLoading?: boolean
   noiseError?: boolean
   superfunds: { status: string }[]
+  superfundError?: boolean
   costco: { distanceMi: number } | null
   costcoError: boolean
   costcoLoading?: boolean
   dataCenters: unknown[]
+  dataCenterError?: boolean
   nearestER: { distanceMi: number } | null
   erError?: boolean
   crowdMagnets: unknown[]

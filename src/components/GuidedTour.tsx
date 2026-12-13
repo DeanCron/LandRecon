@@ -1,4 +1,5 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useState, useCallback } from 'react'
+import { useModalDialog } from '../hooks/useModalDialog'
 import './GuidedTour.css'
 
 interface TourStep {
@@ -12,28 +13,21 @@ interface TourStep {
 
 interface GuidedTourProps {
   steps: TourStep[]
-  storageKey?: string
-  forceShow?: boolean
-  onComplete?: () => void
-  delay?: number
+  onComplete: () => void
 }
 
-export default function GuidedTour({ steps, storageKey = 'lr_tour_done', forceShow = false, onComplete, delay = 1500 }: GuidedTourProps) {
-  const [active, setActive] = useState(false)
+export default function GuidedTour({ steps, onComplete }: GuidedTourProps) {
   const [step, setStep] = useState(0)
   const [rect, setRect] = useState<DOMRect | null>(null)
   const [viewport, setViewport] = useState({ w: typeof window !== 'undefined' ? window.innerWidth : 1024, h: typeof window !== 'undefined' ? window.innerHeight : 768 })
-  const tooltipRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      if (forceShow || localStorage.getItem(storageKey) !== '1') setActive(true)
-    }, delay)
-    return () => clearTimeout(timer)
-  }, [storageKey, delay, forceShow])
+  const finish = () => {
+    steps[step]?.afterHide?.()
+    onComplete()
+  }
+  const tooltipRef = useModalDialog(true, finish)
 
   const measureTarget = useCallback(() => {
-    if (!active || step >= steps.length) return
+    if (step >= steps.length) return
     setViewport({ w: window.innerWidth, h: window.innerHeight })
     const el = document.querySelector(steps[step].selector) as HTMLElement | null
     if (el) {
@@ -47,10 +41,9 @@ export default function GuidedTour({ steps, storageKey = 'lr_tour_done', forceSh
     } else {
       setRect(null)
     }
-  }, [active, step, steps])
+  }, [step, steps])
 
   useEffect(() => {
-    if (!active) return
     steps[step]?.beforeShow?.()
     // Measure on the next frame (avoids a synchronous setState in the effect
     // body), then again after the longest reasonable transition (panel
@@ -67,32 +60,23 @@ export default function GuidedTour({ steps, storageKey = 'lr_tour_done', forceSh
       window.removeEventListener('resize', measureTarget)
       window.removeEventListener('orientationchange', measureTarget)
     }
-  }, [active, step, measureTarget, steps])
+  }, [step, measureTarget, steps])
 
-  const finish = useCallback(() => {
-    steps[step]?.afterHide?.()
-    localStorage.setItem(storageKey, '1')
-    setActive(false)
-    setStep(0)
-    setRect(null)
-    onComplete?.()
-  }, [step, steps, storageKey, onComplete])
-
-  const next = useCallback(() => {
-    steps[step]?.afterHide?.()
+  const next = () => {
     if (step + 1 >= steps.length) {
       finish()
     } else {
+      steps[step]?.afterHide?.()
       setStep(step + 1)
     }
-  }, [step, steps, finish])
+  }
 
   const prev = useCallback(() => {
     steps[step]?.afterHide?.()
     setStep(Math.max(0, step - 1))
   }, [step, steps])
 
-  if (!active || step >= steps.length) return null
+  if (step >= steps.length) return null
 
   const pad = 8
   const current = steps[step]
@@ -180,7 +164,7 @@ export default function GuidedTour({ steps, storageKey = 'lr_tour_done', forceSh
         />
       )}
 
-      <div className="tour-tooltip" ref={tooltipRef} style={tooltipStyle}>
+      <div className="tour-tooltip" ref={tooltipRef} style={tooltipStyle} role="dialog" aria-modal="true" aria-label="LandRecon tour">
         <div className="tour-tooltip-header">
           <strong>{current.title}</strong>
           <span className="tour-step-count">{step + 1} / {steps.length}</span>

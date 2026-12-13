@@ -22,9 +22,11 @@ import {
 } from '../map/broadband'
 import type {
   LocationGradeBreakdownItem,
+  LocationGradeFactorLabel,
   LocationGradeInput,
   LocationGradeResult,
   LocationGradeSeverity,
+  LocationGradeTier,
 } from './analysisTypes'
 import { CROWD_ANALYSIS_RADIUS_MI } from '../map/crowd'
 import { DATA_CENTER_ANALYSIS_RADIUS_MI } from './datacenters'
@@ -32,6 +34,25 @@ import { summarizeReportQuality, type FactorEvidence } from './evidence'
 import { RAILROAD_ANALYSIS_RADIUS_MI, railroadSeverity } from '../map/railroad'
 
 const COSTCO_GREEN_RADIUS_MI = 30
+const TIER_WEIGHTS: Record<LocationGradeTier, number> = {
+  safety: 0.60,
+  lifestyle: 0.30,
+  convenience: 0.10,
+}
+
+export function getTopScoreDrivers(
+  { breakdown, evidence }: LocationGradeResult,
+  pending: readonly LocationGradeFactorLabel[] = [],
+): LocationGradeBreakdownItem[] {
+  const tierMax = { safety: 0, lifestyle: 0, convenience: 0 }
+  for (const item of breakdown) tierMax[item.tier] += item.max
+  const penalty = (item: LocationGradeBreakdownItem) =>
+    TIER_WEIGHTS[item.tier] * item.score / tierMax[item.tier]
+  return breakdown
+    .filter((item) => item.score > 0 && evidence[item.label].state !== 'unavailable' && !pending.includes(item.label))
+    .sort((a, b) => penalty(b) - penalty(a))
+    .slice(0, 2)
+}
 
 export function getExpFlag(key: string, fallback: boolean): boolean {
   const v = localStorage.getItem(key)
@@ -136,12 +157,13 @@ export function computeLocationGrade(results: LocationGradeInput): LocationGrade
   // Superfund: clear=0, warning=2, danger=3
   const sfSev = superfundSeverity(results.superfunds)
   const sfScore = sfSev === 'clear' ? 0 : sfSev === 'warning' ? 2 : 3
-  const sfDetail = results.superfunds.length === 0 ? `None within ${SUPERFUND_ANALYSIS_RADIUS_MI} mi`
-    : `${results.superfunds.length} site${results.superfunds.length > 1 ? 's' : ''} (${results.superfunds.filter(s => s.status !== 'Deleted').length} active)`
+  const sfDetail = results.superfundError ? 'Superfund data unavailable'
+    : results.superfunds.length === 0 ? `None listed within ${SUPERFUND_ANALYSIS_RADIUS_MI} mi`
+    : `${results.superfunds.length} listed within ${SUPERFUND_ANALYSIS_RADIUS_MI} mi`
   const superfundEvidence = buildEvidence(
-    evidenceState(false, sfSev === 'warning'),
+    evidenceState(!!results.superfundError, sfSev === 'warning'),
     'EPA Superfund Enterprise Management System',
-    `Any site within ${SUPERFUND_ANALYSIS_RADIUS_MI} mi is a concern; active sites rate worse than deleted sites.`,
+    `The check looks for EPA-listed sites not marked deleted within ${SUPERFUND_ANALYSIS_RADIUS_MI} miles. Distance alone does not measure exposure.`,
     'Nearby Superfund sites can signal contamination risk and future cleanup activity.',
   )
   breakdown.push({ label: 'Superfund Sites', icon: '☢️', score: sfScore, max: 3, detail: sfDetail, tier: 'safety' })
@@ -271,11 +293,13 @@ export function computeLocationGrade(results: LocationGradeInput): LocationGrade
   // Data centers: clear=0, warning=1, danger=2
   const dcSev = dataCenterSeverity(results.dataCenters.length)
   const dcScore = dcSev === 'clear' ? 0 : dcSev === 'warning' ? 1 : 2
-  const dcDetail = results.dataCenters.length === 0 ? 'None nearby' : `${results.dataCenters.length} nearby`
+  const dcDetail = results.dataCenterError ? 'Data center data unavailable'
+    : results.dataCenters.length === 0 ? `None listed within ${DATA_CENTER_ANALYSIS_RADIUS_MI} mi`
+    : `${results.dataCenters.length} listed within ${DATA_CENTER_ANALYSIS_RADIUS_MI} mi`
   const dataCenterEvidence = buildEvidence(
-    evidenceState(false, dcSev === 'warning'),
+    evidenceState(!!results.dataCenterError, dcSev === 'warning'),
     'LandRecon data center dataset',
-    `0 nearby is clear; 1-2 within ${DATA_CENTER_ANALYSIS_RADIUS_MI} mi is warning; 3+ is danger.`,
+    `The check counts listed facilities within ${DATA_CENTER_ANALYSIS_RADIUS_MI} miles. One or two lower the score; three or more lower it further. It does not measure noise or traffic.`,
     'Clusters of data centers can correlate with traffic, utility demand, and industrial buildout.',
   )
   breakdown.push({ label: 'Data Centers', icon: '🏢', score: dcScore, max: 2, detail: dcDetail, tier: 'lifestyle' })
@@ -366,11 +390,6 @@ export function computeLocationGrade(results: LocationGradeInput): LocationGrade
   // so the number of checks in a tier doesn't change the tier's clout. Tiers
   // with no scored items yet (everything still loading) are skipped and their
   // weight redistributed via the running weightSum.
-  const TIER_WEIGHTS: Record<'safety' | 'lifestyle' | 'convenience', number> = {
-    safety: 0.60,
-    lifestyle: 0.30,
-    convenience: 0.10,
-  }
   let weightedPenalty = 0
   let weightSum = 0
   for (const tier of ['safety', 'lifestyle', 'convenience'] as const) {

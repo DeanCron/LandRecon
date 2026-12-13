@@ -59,12 +59,20 @@ alters scores. For every factor the report shows:
 - **Freshness** — the data vintage where the provider exposes one.
 - **Why it matters** — a short note on the factor's real-world impact.
 
-A compact **Data quality** summary sits next to the grade ("All checks verified",
-"Review cautions", or "Some data unavailable"). Saving is gated until every
+The on-screen report shows check coverage and the largest supported score
+drivers next to the grade. It groups findings, unavailable data, and checks
+still in progress separately from completed checks with no flags. Open **How
+this score is calculated** for the detailed rules. A proximity finding is not
+a measurement of exposure or local impact. Saving is gated until every
 analysis check completes, so each saved snapshot's grade, breakdown, and evidence
 are trustworthy. Saved evidence persists with the analysis; legacy records saved
 before this feature show "Evidence details unavailable for this saved analysis.
 Re-analyze to refresh." and are refreshed on re-analysis.
+
+The report puts **Save for comparison**, **Export & share**, and **More**
+below the score summary. **More** includes an optional three-step tour.
+Address suggestions on home and map prioritize exact street-type matches
+and display city, state, and ZIP on their own line when available.
 
 ## Downloadable PDF Report
 

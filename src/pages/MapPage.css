@@ -1730,36 +1730,57 @@
   background: var(--color-bg);
 }
 
-.analysis-header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  max-width: 100%;
-  align-items: center;
-  gap: 2px;
+.analysis-report-tools {
+  margin-bottom: 10px;
 }
 
-.analysis-action-btn {
-  position: relative;
+.analysis-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 8px;
+}
+
+.analysis-action-btn,
+.analysis-action-group summary {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  flex-shrink: 0;
-  padding: 0;
-  font-family: inherit;
-  color: var(--color-text-muted);
-  background: none;
-  border: 1px solid transparent;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   cursor: pointer;
-  transition: color 0.15s, border-color 0.15s, background 0.15s;
+  text-align: left;
+}
+
+.analysis-action-group summary::after {
+  content: '+';
+  margin-inline-start: 6px;
+}
+
+.analysis-action-group[open] summary::after {
+  content: '−';
+}
+
+.analysis-action-group button {
+  display: flex;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.analysis-action-group summary:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 .analysis-action-btn:hover:not(:disabled) {
-  color: var(--color-primary);
-  background: var(--color-bg);
-  border-color: var(--color-border);
+  text-decoration: underline;
 }
 
 .analysis-action-btn:disabled {
@@ -1768,14 +1789,17 @@
 }
 
 .analysis-score-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
   padding: 10px 12px;
   margin-bottom: 10px;
   border-radius: 10px;
   background: var(--color-bg);
   border: 1px solid var(--color-border);
+}
+
+.analysis-score-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .analysis-grade {
@@ -1788,11 +1812,9 @@
   font-size: 1.45rem;
   font-weight: 800;
   line-height: 1;
-  color: var(--grade-color, var(--color-primary));
-  background: radial-gradient(circle at 30% 25%,
-    color-mix(in srgb, var(--grade-color, var(--color-primary)) 22%, transparent), transparent 70%);
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--grade-color, var(--color-primary)) 12%, transparent);
   border: 3px solid var(--grade-color, var(--color-primary));
-  box-shadow: 0 0 0 5px color-mix(in srgb, var(--grade-color, var(--color-primary)) 12%, transparent);
   flex-shrink: 0;
 }
 
@@ -1814,19 +1836,42 @@
   color: var(--color-text-muted);
 }
 
-.analysis-score-track {
-  height: 6px;
-  border-radius: 999px;
-  background: var(--color-border);
-  margin-top: 5px;
-  overflow: hidden;
+.analysis-score-coverage,
+.analysis-score-drivers {
+  color: var(--color-text);
+  font-size: 0.82rem;
+  line-height: 1.4;
 }
 
-.analysis-score-track > span {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #ff7043, #ffb300, #4caf50);
+.analysis-score-coverage {
+  margin: 0 0 8px;
+}
+
+.analysis-score-drivers {
+  margin: 8px 0 0;
+}
+
+.analysis-score-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 6px;
+  padding: 6px 0 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+
+.analysis-score-disclosure:hover {
+  text-decoration: underline;
 }
 
 /* Score breakdown (rendered inside analysis-popout) */
@@ -2275,8 +2320,7 @@
   opacity: 0.85;
 }
 
-/* Severity grouping: a small header above problem cards and a collapsible
- * toggle that hides the clear/good layers so the report stays compact. */
+/* Group findings and data gaps separately from checks with no flags. */
 .analysis-group-head {
   font-size: 0.72rem;
   text-transform: uppercase;
@@ -2396,6 +2440,12 @@
 
 .analysis-item.clickable:hover .analysis-chevron {
   color: var(--color-text);
+}
+
+.analysis-item.clickable:focus-visible,
+.analysis-score-disclosure:focus-visible {
+  outline: 3px solid var(--color-primary);
+  outline-offset: -3px;
 }
 
 /* Inline expansion panel */
@@ -3232,7 +3282,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
   }
-  /* The grouping header and the clear-layers toggle always span both columns. */
+  /* Group headings and the no-flags toggle span both columns. */
   .analysis-group-head,
   .analysis-clear-toggle {
     grid-column: 1 / -1;
@@ -3270,6 +3320,11 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .analysis-detail .analysis-check-summary,
+  .analysis-card.unavailable .analysis-detail p {
+    white-space: normal;
+    overflow: visible;
   }
   .analysis-card-spinner {
     width: 12px;
@@ -3736,7 +3791,7 @@
     font-size: 0.8rem !important;
   }
 
-  .analysis-header-actions,
+  .analysis-report-tools,
   .analysis-close,
   .analysis-flyto-btn,
   .analysis-flyto-link,
@@ -3791,20 +3846,6 @@
     overflow: visible;
     text-overflow: clip;
   }
-}
-
-.analysis-action-spinner {
-  display: inline-block;
-  width: 14px;
-  height: 14px;
-  border: 2px solid currentColor;
-  border-right-color: transparent;
-  border-radius: 50%;
-  animation: analysis-action-spin 0.7s linear infinite;
-}
-
-@keyframes analysis-action-spin {
-  to { transform: rotate(360deg); }
 }
 
 .analysis-pdf-error {
