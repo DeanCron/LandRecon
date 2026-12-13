@@ -440,6 +440,16 @@
   color: var(--color-text);
 }
 
+.analysis-report-progress.is-complete:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .analysis-report-progress:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
@@ -1793,9 +1803,21 @@
   }
 
   .analysis-action-group > summary,
-  .analysis-action-group > button {
+  .analysis-action-group .analysis-action-btn {
     min-height: 32px;
     padding-block: 4px;
+  }
+}
+
+@media (min-width: 360px) and (max-height: 480px) {
+  .analysis-action-group[open] {
+    flex-basis: 100%;
+  }
+
+  .analysis-action-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 4px;
   }
 }
 
@@ -1859,13 +1881,6 @@
 .analysis-score-label span {
   font-size: 0.8125rem;
   color: var(--color-text-muted);
-}
-
-.analysis-score-drivers {
-  color: var(--color-text);
-  font-size: 0.82rem;
-  line-height: 1.4;
-  margin: 8px 0 0;
 }
 
 .analysis-score-disclosure {
@@ -2340,30 +2355,8 @@
 
 /* Group findings and data gaps separately from checks with no flags. */
 .analysis-group-head {
-  font-size: 0.72rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  font-weight: 700;
-  color: var(--color-text-muted);
   margin: 2px 2px 0;
-}
-
-.analysis-group-head h3,
-.analysis-group-head p {
-  margin: 0;
-  color: var(--color-text);
-  letter-spacing: normal;
-  text-transform: none;
-}
-
-.analysis-group-head h3 {
   font-size: 1rem;
-}
-
-.analysis-group-head p {
-  margin-top: 4px;
-  font-size: 0.875rem;
-  font-weight: 400;
 }
 
 .analysis-clear-toggle {
@@ -2371,6 +2364,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-height: 44px;
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px dashed rgba(102, 187, 106, 0.6);
@@ -2398,7 +2392,10 @@
 
 .analysis-check-group summary {
   display: list-item;
-  min-height: 44px;
+}
+
+.analysis-check-group summary,
+.analysis-unavailable-toggle {
   border-color: var(--color-border);
   background: var(--color-bg);
   color: var(--color-text);
@@ -2406,6 +2403,10 @@
 
 .analysis-check-group .analysis-content {
   margin-top: 6px;
+}
+
+.analysis-unavailable-checks[hidden] {
+  display: none;
 }
 
 .analysis-card-spinner {
@@ -3836,6 +3837,7 @@
   .analysis-flyto-link,
   .costco-directions-link,
   .analysis-chevron,
+  .analysis-unavailable-toggle,
   .analysis-error-banner,
   .analysis-popout-close,
   .analysis-pdf-error {
@@ -3876,7 +3878,8 @@
   }
 
   /* Undo mobile compact-grid for print: full width, no ellipsis */
-  .analysis-content {
+  .analysis-content,
+  .analysis-unavailable-checks[hidden] {
     display: block;
   }
   .analysis-detail strong,

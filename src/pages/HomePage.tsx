@@ -443,8 +443,8 @@ function HomePage() {
               </ul>
               <p>
                 Each category is evaluated and assigned a concern level. Tier weights are combined into
-                an overall letter grade (A through F) so you can compare locations at a glance. Click
-                the score bar for a full breakdown of how each factor contributed.
+                an overall letter grade (A through F) so you can compare locations at a glance. Select
+                “Why this score?” to see how each factor contributed.
               </p>
               <p className="about-disclaimer">
                 LandRecon is provided for informational purposes only. Data may not be complete or current.
