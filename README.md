@@ -69,18 +69,18 @@ alters scores. For every factor the report shows:
 - **Freshness** — the data vintage where the provider exposes one.
 - **Why it matters** — a short note on the factor's real-world impact.
 
-The on-screen report shows progress while checks run. When they finish, the
-location score appears near the matched address, with its missing-data count
-and largest supported score deductions. Findings follow the score, with
-unavailable data, in-progress checks, and completed checks with no flags
-grouped separately.
+The report shows progress while checks run, then puts the location score and
+any missing-data note near the matched address. Findings appear beneath it.
+Open **Why this score?** for the biggest deductions and the detailed rules,
+or **Checks without data** for any missing results and retry options.
+**No flags** lists checks that ran without flagging a finding.
+For an optional drive estimate, choose **More → Check commute**.
 **Run all checks again** clears the current results until new ones arrive and
 moves keyboard focus to the report's progress.
 Opening **Export & share** or **More** scrolls the report as needed to reveal
 the actions without moving keyboard focus.
 If airport noise data fails to load, choose **Reload page** to retry it.
-Open **How this score is calculated** for the detailed rules. A proximity
-finding is not a measurement of exposure or local impact. Saving is gated until every
+A proximity finding is not a measurement of exposure or local impact. Saving is gated until every
 analysis check completes, so each saved snapshot's grade, breakdown, and evidence
 are trustworthy. Saved evidence persists with the analysis; legacy records saved
 before this feature show "Evidence details unavailable for this saved analysis.

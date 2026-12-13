@@ -200,7 +200,6 @@ import {
   costcoSeverity,
   noiseSeverity,
   superfundSeverity,
-  getTopScoreDrivers,
   type SeverityLevel,
   erSeverity,
   computeLocationGrade,
@@ -6191,7 +6190,7 @@ function MapPage() {
 
             <label
               className="layer-toggle"
-              title={!workAddress ? 'Add your work address in the Commute Time report card first' : undefined}
+              title={!workAddress ? 'Set your work address under More → Check commute in the report' : undefined}
             >
               <input
                 type="checkbox"
@@ -6784,18 +6783,16 @@ function MapPage() {
             <p>Location captured: {new Date(gpsTarget.capturedAt).toLocaleString()}</p>
           </>}
         </div>
-        <p ref={reportProgressRef} className="analysis-report-progress" role="status" tabIndex={-1}>
+        <p ref={reportProgressRef} className={`analysis-report-progress${reportScoreReady ? ' is-complete' : ''}`} role="status" tabIndex={-1}>
           {reportScoreReady
             ? `All ${ANALYSIS_CHECKS.length} checks finished.`
             : analysisComplete && analysisResults.costcoLoading
               ? 'Searching for nearby Costcos…'
-              : `Checking this location: ${analysisDoneCount} of ${ANALYSIS_CHECKS.length} checks finished.`}
+              : `Checking nearby data · ${analysisDoneCount} of ${ANALYSIS_CHECKS.length} checks finished`}
         </p>
         {reportScoreReady && (() => {
           const grade = computeLocationGrade(analysisResults)
           const expanded = analysisDetail === 'score'
-          const drivers = getTopScoreDrivers(grade)
-          const unavailable = grade.quality.unavailableCount
           return (
             <div className="analysis-score-bar">
               <div className="analysis-score-heading">
@@ -6803,18 +6800,9 @@ function MapPage() {
                 <div className="analysis-score-label">
                   <strong>Location Score</strong>
                   <span>{Math.round(grade.pct * 100)}% · Not a safety rating</span>
-                  <span className="analysis-score-coverage">
-                    {unavailable > 0
-                      ? `${unavailable} ${unavailable === 1 ? 'check' : 'checks'} unavailable · Available data only`
-                      : `Data available for all ${ANALYSIS_CHECKS.length} checks.`}
-                  </span>
+                  {grade.quality.unavailableCount > 0 && <span className="analysis-score-coverage">Some data is missing</span>}
                 </div>
               </div>
-              {drivers.length > 0 && (
-                <p className="analysis-score-drivers">
-                  <strong>Top score deductions:</strong> {drivers.map((item) => item.label).join(' and ')}
-                </p>
-              )}
               <button
                 type="button"
                 className="analysis-score-disclosure"
@@ -6824,7 +6812,7 @@ function MapPage() {
                   setAnalysisDetail(expanded ? null : 'score')
                 }}
               >
-                How this score is calculated
+                Why this score?
                 <span className={`analysis-chevron${expanded ? ' expanded' : ''}`} aria-hidden="true">‹</span>
               </button>
             </div>
@@ -6853,19 +6841,26 @@ function MapPage() {
                 disabled={!reportScoreReady}>Save for comparison</button>
               <details className="analysis-action-group" onToggle={revealReportActions}>
                 <summary>Export &amp; share</summary>
-                <button type="button" className="analysis-action-btn" onClick={handleShare}>Share link</button>
-                <button type="button" className="analysis-action-btn" onClick={handleDownloadPdf} disabled={generatingPdf}>
-                  {generatingPdf ? 'Preparing PDF…' : 'Download PDF report'}
-                </button>
-                <button type="button" className="analysis-action-btn" onClick={() => window.print()}>Print report</button>
+                <div className="analysis-action-options">
+                  <button type="button" className="analysis-action-btn" onClick={handleShare}>Share link</button>
+                  <button type="button" className="analysis-action-btn" onClick={handleDownloadPdf} disabled={generatingPdf}>
+                    {generatingPdf ? 'Preparing PDF…' : 'Download PDF report'}
+                  </button>
+                  <button type="button" className="analysis-action-btn" onClick={() => window.print()}>Print report</button>
+                </div>
               </details>
               <details className="analysis-action-group" onToggle={revealReportActions}>
                 <summary>More</summary>
-                <button type="button" className="analysis-action-btn" onClick={rerunLocationChecks}>
-                  Run all checks again
-                </button>
-                <button type="button" className="analysis-action-btn" onClick={() => setShowAbout(true)}>About LandRecon</button>
-                <button type="button" className="analysis-action-btn" onClick={replayTour}>Take a quick tour</button>
+                <div className="analysis-action-options">
+                  <button type="button" className="analysis-action-btn" onClick={() => setAnalysisDetail('commute')}>
+                    Check commute
+                  </button>
+                  <button type="button" className="analysis-action-btn" onClick={rerunLocationChecks}>
+                    Run all checks again
+                  </button>
+                  <button type="button" className="analysis-action-btn" onClick={() => setShowAbout(true)}>About LandRecon</button>
+                  <button type="button" className="analysis-action-btn" onClick={replayTour}>Take a quick tour</button>
+                </div>
               </details>
             </div>
             {pdfError && (
@@ -6922,7 +6917,7 @@ function MapPage() {
               <p>
                 Each category is evaluated and assigned a concern level. Tier weights are combined into
                 an overall letter grade (A through F) so you can compare locations at a glance. Select
-                “How this score is calculated” for a breakdown of how each factor contributed.
+                “Why this score?” to see how each factor contributed.
               </p>
               <p className="about-disclaimer">
                 LandRecon is provided for informational purposes only. Data may not be complete or current.
@@ -7103,7 +7098,8 @@ function AnalysisReportCardsInner({
   retryCostco,
   rerunLocationChecks,
 }: AnalysisReportCardsProps) {
-            type CardDesc = { key: string; severity: SeverityLevel | 'pending' | 'unavailable' | 'nearby' | 'optional'; node: React.ReactNode }
+            const [showUnavailable, setShowUnavailable] = useState(false)
+            type CardDesc = { key: string; severity: SeverityLevel | 'pending' | 'unavailable' | 'nearby'; node: React.ReactNode }
             const cards: CardDesc[] = []
 
             {
@@ -7325,18 +7321,16 @@ function AnalysisReportCardsInner({
               const wf = analysisResults.wildfireHazard
               const severity = pWildfire
                 ? 'pending'
-                : analysisResults.wildfireError
-                  ? 'unavailable'
-                  : wf
-                    ? wildfireSeverity(wf.value)
-                    : 'clear'
+                : wf && !analysisResults.wildfireError
+                  ? wildfireSeverity(wf.value)
+                  : 'unavailable'
               const subtitle = pWildfire
                 ? 'Checking…'
                 : analysisResults.wildfireError
                   ? 'Wildfire data unavailable'
                   : wf
                     ? `${wf.label} wildfire hazard`
-                    : 'Minimal wildfire hazard'
+                    : 'No wildfire data for this location'
               cards.push({ key: 'wildfire', severity, node: (
                 <div className={`analysis-card ${severity}`} key="wildfire">
                   <div
@@ -7361,18 +7355,16 @@ function AnalysisReportCardsInner({
               const sq = analysisResults.seismicHazard
               const severity = pSeismic
                 ? 'pending'
-                : analysisResults.seismicError
-                  ? 'unavailable'
-                  : sq
-                    ? seismicSeverity(sq.value)
-                    : 'clear'
+                : sq && !analysisResults.seismicError
+                  ? seismicSeverity(sq.value)
+                  : 'unavailable'
               const subtitle = pSeismic
                 ? 'Checking…'
                 : analysisResults.seismicError
                   ? 'Seismic data unavailable'
                   : sq
                     ? `${sq.label} seismic hazard`
-                    : 'Minimal seismic hazard'
+                    : 'No seismic data for this location'
               cards.push({ key: 'seismic', severity, node: (
                 <div className={`analysis-card ${severity}`} key="seismic">
                   <div
@@ -7397,18 +7389,16 @@ function AnalysisReportCardsInner({
               const tn = analysisResults.tornadoHazard
               const severity = pTornado
                 ? 'pending'
-                : analysisResults.tornadoError
-                  ? 'unavailable'
-                  : tn
-                    ? tornadoSeverity(tn.value)
-                    : 'clear'
+                : tn && !analysisResults.tornadoError
+                  ? tornadoSeverity(tn.value)
+                  : 'unavailable'
               const subtitle = pTornado
                 ? 'Checking…'
                 : analysisResults.tornadoError
                   ? 'Tornado data unavailable'
                   : tn
                     ? `${tn.label} tornado risk`
-                    : 'Minimal tornado risk'
+                    : 'No tornado data for this location'
               cards.push({ key: 'tornado', severity, node: (
                 <div className={`analysis-card ${severity}`} key="tornado">
                   <div
@@ -7464,15 +7454,13 @@ function AnalysisReportCardsInner({
               ) })
             }
 
-            {
+            if (workAddress) {
               // Commute is optional and isn't counted in the report's fixed checks.
-              const severity = !workAddress
-                ? 'optional'
-                : commuteLoading
-                  ? 'pending'
-                  : commuteResult
-                    ? commuteSeverity(commuteResult.liveMinutes)
-                    : 'unavailable'
+              const severity = commuteLoading
+                ? 'pending'
+                : commuteResult
+                  ? commuteSeverity(commuteResult.liveMinutes)
+                  : 'unavailable'
               cards.push({ key: 'commute', severity, node: (
                 <div className={`analysis-card ${severity}`} key="commute">
                   <div
@@ -7484,9 +7472,7 @@ function AnalysisReportCardsInner({
                     <div className="analysis-icon">🚗</div>
                     <div className="analysis-detail">
                       <strong>Commute Time</strong>
-                      <p>{!workAddress
-                        ? 'Add your work address'
-                        : commuteLoading
+                      <p>{commuteLoading
                         ? 'Calculating commute…'
                         : commuteResult
                         ? `${formatCommuteMinutes(commuteResult.liveMinutes)} now · ${formatCommuteMinutes(commuteResult.typicalMinutes)} rush hour`
@@ -7540,46 +7526,60 @@ function AnalysisReportCardsInner({
 
             const findings = ['danger', 'warning', 'nearby'].flatMap((severity) => cards.filter((c) => c.severity === severity))
             const unavailable = cards.filter((c) => c.severity === 'unavailable')
-            const showRecovery = !analysisResults.loading && unavailable.some(({ key }) => key !== 'broadband' && key !== 'commute')
+            const showRecovery = !analysisResults.loading && unavailable.some(({ key }) => {
+              if (key === 'wildfire') return analysisResults.wildfireError
+              if (key === 'seismic') return analysisResults.seismicError
+              if (key === 'tornado') return analysisResults.tornadoError
+              return key !== 'broadband' && key !== 'commute'
+            })
             const requiresReload = analysisResults.noiseError
             const pending = cards.filter((c) => c.severity === 'pending')
             const cleared = cards.filter((c) => c.severity === 'clear' || c.severity === 'good')
 
             return (
               <>
-                {findings.length > 0 && (
-                  <div className="analysis-group-head">
-                    <h3>Findings to review</h3>
-                    <p>Open a finding to see details and sources.</p>
-                  </div>
-                )}
+                {findings.length > 0 && <h3 className="analysis-group-head">What we found</h3>}
                 {findings.map((c) => c.node)}
-                {unavailable.length > 0 && <div className="analysis-group-head"><h3>Data unavailable</h3></div>}
-                {unavailable.map((c) => c.node)}
-                {showRecovery && (
-                  <div className="analysis-error-banner">
-                    <p className="analysis-error-banner-text" id="report-recovery-description" role="alert">
-                      {requiresReload
-                        ? 'Airport noise data didn’t load. Reload the page to try again.'
-                        : 'Running all checks again clears the current results until new ones arrive.'}
-                    </p>
+                {unavailable.length > 0 && (
+                  <div className="analysis-check-group">
                     <button
                       type="button"
-                      className="analysis-error-banner-btn"
-                      aria-describedby="report-recovery-description"
-                      onClick={requiresReload ? () => window.location.reload() : rerunLocationChecks}
+                      className="analysis-clear-toggle analysis-unavailable-toggle"
+                      aria-expanded={showUnavailable}
+                      aria-controls="report-checks-without-data"
+                      onClick={() => setShowUnavailable((open) => !open)}
                     >
-                      {requiresReload ? 'Reload page' : 'Run all checks again'}
+                      <span>Checks without data ({unavailable.length})</span>
+                      <span className={`analysis-chevron${showUnavailable ? ' expanded' : ''}`} aria-hidden="true">‹</span>
                     </button>
+                    <div id="report-checks-without-data" className="analysis-content analysis-unavailable-checks" hidden={!showUnavailable}>
+                      {unavailable.map((c) => c.node)}
+                      {showRecovery && (
+                        <div className="analysis-error-banner">
+                          <p className="analysis-error-banner-text" id="report-recovery-description" role="alert">
+                            {requiresReload
+                              ? 'Airport noise data didn’t load. Reload to try again.'
+                              : 'This clears the current results while we check again.'}
+                          </p>
+                          <button
+                            type="button"
+                            className="analysis-error-banner-btn"
+                            aria-describedby="report-recovery-description"
+                            onClick={requiresReload ? () => window.location.reload() : rerunLocationChecks}
+                          >
+                            {requiresReload ? 'Reload page' : 'Run all checks again'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
                 {pending.length > 0 && (
                   <details className="analysis-check-group">
-                    <summary className="analysis-clear-toggle">Checks in progress ({pending.length})</summary>
+                    <summary className="analysis-clear-toggle">Still checking ({pending.length})</summary>
                     <div className="analysis-content">{pending.map((c) => c.node)}</div>
                   </details>
                 )}
-                {cards.find((c) => c.severity === 'optional')?.node}
                 {cleared.length > 0 && (
                   <>
                     <button
@@ -7588,8 +7588,8 @@ function AnalysisReportCardsInner({
                       onClick={() => setShowClearLayers((v) => !v)}
                       aria-expanded={showClearLayers}
                     >
-                      <span>{cleared.length} {cleared.length === 1 ? 'check' : 'checks'} with no flags</span>
-                      <span className={`analysis-chevron${showClearLayers ? ' expanded' : ''}`}>‹</span>
+                      <span>No flags ({cleared.length})</span>
+                      <span className={`analysis-chevron${showClearLayers ? ' expanded' : ''}`} aria-hidden="true">‹</span>
                     </button>
                     {showClearLayers && cleared.map((c) => c.node)}
                   </>

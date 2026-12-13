@@ -5,7 +5,7 @@ import { CROWD_ANALYSIS_RADIUS_MI, CROWD_COLORS, CROWD_ICONS, CROWD_LABEL_SINGUL
 import { DATA_CENTER_ANALYSIS_RADIUS_MI, DC_STATUSES, DC_STATUS_COLORS, DC_STATUS_LABELS } from '../map/datacenters'
 import { FLOOD_ZONE_COLORS, FLOOD_ZONE_LABELS, floodSeverity } from '../map/flood'
 import { RAILROAD_ANALYSIS_RADIUS_MI } from '../map/railroad'
-import { costcoSeverity, erSeverity, computeLocationGrade } from '../map/scoring'
+import { costcoSeverity, erSeverity, computeLocationGrade, getTopScoreDrivers } from '../map/scoring'
 import { qualitySummaryText, qualitySummaryTone } from '../map/evidence'
 import { seismicSeverity } from '../map/seismic'
 import { tornadoSeverity } from '../map/tornado'
@@ -141,6 +141,7 @@ export default function AnalysisDetailPanel({
           <div className="analysis-popout-body">
             {analysisDetail === 'score' && (() => {
               const grade = computeLocationGrade(analysisResults)
+              const drivers = getTopScoreDrivers(grade, pendingFactors)
               const severityOf = (b: (typeof grade.breakdown)[number]): 'clear' | 'warning' | 'danger' => {
                 const ratio = b.max > 0 ? b.score / b.max : 0
                 return b.score === 0 ? 'clear' : ratio >= 0.9 ? 'danger' : 'warning'
@@ -159,6 +160,7 @@ export default function AnalysisDetailPanel({
                     <div className="score-breakdown-grade-info">
                       <strong>{Math.round(grade.pct * 100)}% — {grade.letter === 'A' ? 'Excellent' : grade.letter === 'B' ? 'Good' : grade.letter === 'C' ? 'Fair' : grade.letter === 'D' ? 'Poor' : 'Critical'}</strong>
                       <p>This screening score combines weighted checks. It is not a safety rating. Verify flagged findings and fill data gaps before making a decision.</p>
+                      {drivers.length > 0 && <p><strong>What lowered the score most:</strong> {drivers.map((item) => item.label).join(' and ')}</p>}
                     </div>
                   </div>
                   <div className={`report-quality report-quality-${qualitySummaryTone(grade.quality)}`}>
