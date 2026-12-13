@@ -16,9 +16,9 @@ import { debounce } from '../utils/perf'
 import { combineAbortSignals } from '../utils/abort'
 import { trackEvent } from '../utils/analytics'
 import { startPerformanceSpan } from '../utils/performanceTelemetry'
-import { rememberMapAddress, rememberMapGps, resolveMapAddress, resolveMapGps, resolveMapLocationError } from '../utils/mapAddressState'
+import { rememberMapAddress, rememberMapGps, resolveMapAddress, resolveMapAddressMatch, resolveMapGps, resolveMapLocationError } from '../utils/mapAddressState'
 import { gpsAccuracyText, locationIdentity, setGpsTargetParams } from '../utils/locationTarget'
-import { resolveLocation } from '../utils/resolveLocation'
+import { resolveLocation, UnconfirmedAddressError } from '../utils/resolveLocation'
 import { useCurrentLocation } from '../hooks/useCurrentLocation'
 import { useModalDialog } from '../hooks/useModalDialog'
 import { disclosureProps } from '../utils/disclosureProps'
@@ -81,7 +81,7 @@ import {
   savedAnalysisState,
 } from '../map/savedAnalyses'
 import { useAddressSuggestions } from '../hooks/useAddressSuggestions'
-import { addressSuggestionLines, formatTomTomAddress, type TomTomSuggestion } from '../utils/addressSuggestions'
+import { addressMatch, addressSuggestionLines, formatTomTomAddress, type MatchedAddress, type TomTomSuggestion } from '../utils/addressSuggestions'
 import { ShareModal } from '../components/ShareModal'
 import { useDevTodos } from '../hooks/useDevTodos'
 import { DevTodosModal } from '../components/DevTodosModal'
@@ -689,10 +689,11 @@ function MapPage() {
   const navigate = useNavigate()
   const address = resolveMapAddress(routeLocation.state) || searchParams.get('address') || ''
   const gpsTarget = useMemo(() => resolveMapGps(routeLocation.state), [routeLocation.state])
+  const selectedMatch = useMemo(() => resolveMapAddressMatch(routeLocation.state, address), [routeLocation.state, address])
   const locationError = resolveMapLocationError(routeLocation.state)
   const locationKey = gpsTarget
     ? `${locationIdentity(address, gpsTarget)}:${gpsTarget.capturedAt}:${gpsTarget.accuracy}`
-    : address
+    : selectedMatch ? `${address}:${selectedMatch.lat},${selectedMatch.lng}` : address
   const { locating, error: locateError, locate, cancel: cancelLocate } = useCurrentLocation(TOMTOM_API_KEY)
   const mapContainer = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -821,9 +822,12 @@ function MapPage() {
   } | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [errorMsg, setErrorMsg] = useState('')
+  const [addressUnconfirmed, setAddressUnconfirmed] = useState(false)
   const [locationAttempt, setLocationAttempt] = useState(0)
+  const [matchedLabel, setMatchedLabel] = useState('')
   const [resolvedLocationKey, setResolvedLocationKey] = useState<string | null>(null)
   const reportReady = status === 'ready' && resolvedLocationKey === locationKey
+  const displayAddress = reportReady ? matchedLabel : address
   const [noiseVisible, setNoiseVisible] = useState(false)
   const [noiseLoading, setNoiseLoading] = useState(false)
   const [superfundVisible, setSuperfundVisible] = useState(false)
@@ -1006,16 +1010,35 @@ function MapPage() {
   const addressInputRef = useRef<HTMLInputElement>(null)
 
   const [layerPanelOpen, setLayerPanelOpen] = useState(false)
+  const [mobilePanels, setMobilePanels] = useState(() => window.matchMedia('(max-width: 768px)').matches)
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 768px)')
+    const update = () => setMobilePanels(media.matches)
+    media.addEventListener('change', update)
+    update()
+    return () => media.removeEventListener('change', update)
+  }, [])
   const [analysisPanelOpen, setAnalysisPanelOpen] = useState(() => {
     if (typeof window === 'undefined') return false
     return window.matchMedia('(min-width: 769px)').matches
   })
   const [showAbout, setShowAbout] = useState(false)
-  const aboutDialogRef = useModalDialog(showAbout, () => setShowAbout(false))
+  const reportActionRef = useRef<HTMLElement>(null)
+  const aboutDialogRef = useModalDialog(showAbout, () => setShowAbout(false), { returnFocus: reportActionRef })
   const compareDialogRef = useModalDialog(compareOpen, () => setCompareOpen(false))
+  const reportTriggerRef = useRef<HTMLButtonElement>(null)
+  const layerTriggerRef = useRef<HTMLButtonElement>(null)
+  const tourTriggerRef = useRef<HTMLElement>(null)
+  const reportOpen = reportReady && analysisPanelOpen
+  const detailOpen = reportReady && Boolean(analysisDetail)
 
   // Mobile bottom sheet drag state
-  const sheetRef = useRef<HTMLElement>(null)
+  const sheetRef = useModalDialog<HTMLElement>(mobilePanels && reportOpen, () => setAnalysisPanelOpen(false), {
+    lockScroll: false, returnFocus: reportTriggerRef,
+  })
+  const detailDialogRef = useModalDialog<HTMLElement>(detailOpen, () => setAnalysisDetail(null), {
+    modal: mobilePanels, lockScroll: false, returnFocus: reportActionRef,
+  })
   const sheetDragRef = useRef<{ startY: number; startH: number } | null>(null)
   const [sheetHeight, setSheetHeight] = useState<number | null>(null)
   const SHEET_SNAP_PEEK = 15  // vh
@@ -1025,7 +1048,9 @@ function MapPage() {
   // Generic swipe-to-dismiss for the layer panel (single snap point at 0).
   // Translates the sheet down with the user's finger; on release, dismisses
   // if dragged past 25% of its own height or thrown with high velocity.
-  const layerSheetRef = useRef<HTMLElement>(null)
+  const layerSheetRef = useModalDialog<HTMLElement>(mobilePanels && layerPanelOpen, () => setLayerPanelOpen(false), {
+    lockScroll: false, returnFocus: layerTriggerRef,
+  })
   const layerDragRef = useRef<{ startY: number; startT: number } | null>(null)
   const handleLayerTouchStart = useCallback((e: React.TouchEvent) => {
     layerDragRef.current = { startY: e.touches[0].clientY, startT: Date.now() }
@@ -1042,7 +1067,7 @@ function MapPage() {
       layerSheetRef.current.style.transition = 'none'
       layerSheetRef.current.style.transform = `translateY(${dy}px)`
     }
-  }, [])
+  }, [layerSheetRef])
   const handleLayerTouchEnd = useCallback((e: React.TouchEvent) => {
     const drag = layerDragRef.current
     if (!drag) return
@@ -1058,7 +1083,7 @@ function MapPage() {
     if (dy > h * 0.25 || velocity > 0.6) {
       setLayerPanelOpen(false)
     }
-  }, [])
+  }, [layerSheetRef])
 
   const handleSheetTouchStart = useCallback((e: React.TouchEvent) => {
     const touch = e.touches[0]
@@ -1171,7 +1196,8 @@ function MapPage() {
   const [baseMapSwitcherEnabled, setBaseMapSwitcherEnabled] = useState(() => getExpFlag('lr_exp_basemap', false))
   const [tourOpen, setTourOpen] = useState(false)
 
-  const replayTour = () => {
+  const replayTour = (event: React.MouseEvent<HTMLButtonElement>) => {
+    tourTriggerRef.current = event.currentTarget
     setExpMenuOpen(false)
     setTourOpen(true)
   }
@@ -1195,21 +1221,14 @@ function MapPage() {
   // Global Escape: close topmost open overlay (modal > popout > expansion > panels > exp menu)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || e.defaultPrevented) return
       // These dialogs own Escape via useModalDialog.
-      if (compareOpen || showAbout || tourOpen) return
+      if (compareOpen || showAbout || tourOpen || shareModalOpen) return
       if (devTodosOpen) {
         setDevTodosOpen(false)
         return
       }
-      if (shareModalOpen) {
-        setShareModalOpen(false)
-        return
-      }
-      if (analysisDetail) {
-        setAnalysisDetail(null)
-        return
-      }
+      if (detailOpen || (mobilePanels && (layerPanelOpen || reportOpen))) return
       if (expMenuOpen) {
         setExpMenuOpen(false)
         return
@@ -1225,7 +1244,7 @@ function MapPage() {
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [shareModalOpen, analysisDetail, expMenuOpen, layerPanelOpen, analysisPanelOpen, devTodosOpen, compareOpen, showAbout, tourOpen])
+  }, [shareModalOpen, detailOpen, mobilePanels, reportOpen, expMenuOpen, layerPanelOpen, analysisPanelOpen, devTodosOpen, compareOpen, showAbout, tourOpen])
 
   // Show FAB tooltip hints once on mobile, dismiss on first tap
   const buildShareUrl = useCallback((): string => {
@@ -1404,14 +1423,14 @@ function MapPage() {
     setEditingAddress(true)
   }, [address, clearAddressSuggestions])
 
-  const submitAddressChange = useCallback((newAddress: string) => {
+  const submitAddressChange = useCallback((newAddress: string, match?: MatchedAddress | null) => {
     cancelLocate()
     const trimmed = newAddress.trim()
     if (!trimmed) {
       cancelEditingAddress()
       return
     }
-    if (trimmed === address) {
+    if (trimmed === address && reportReady && !match) {
       cancelEditingAddress()
       return
     }
@@ -1419,11 +1438,13 @@ function MapPage() {
     params.delete('address')
     cancelEditingAddress()
     const query = params.toString()
-    navigate(`/map${query ? `?${query}` : ''}`, { state: rememberMapAddress(trimmed) })
-  }, [address, searchParams, navigate, cancelEditingAddress, cancelLocate])
+    if (trimmed === address) setLocationAttempt((attempt) => attempt + 1)
+    navigate(`/map${query ? `?${query}` : ''}`, { state: rememberMapAddress(trimmed, match) })
+  }, [address, reportReady, searchParams, navigate, cancelEditingAddress, cancelLocate])
 
   const selectAddressSuggestion = useCallback((suggestion: TomTomSuggestion) => {
-    submitAddressChange(formatTomTomAddress(suggestion))
+    const match = addressMatch(suggestion)
+    submitAddressChange(match?.address ?? formatTomTomAddress(suggestion), match)
   }, [submitAddressChange])
 
   const handleAddressKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -3140,12 +3161,16 @@ function MapPage() {
     setCamerasStatus(null)
     setStatus('loading')
     setErrorMsg('')
+    setAddressUnconfirmed(false)
+    homeMarkerRef.current?.remove()
+    homeMarkerRef.current = null
     const abortController = new AbortController()
     const finishGeocode = startPerformanceSpan('property_geocode')
-    resolveLocation(address, gpsTarget, TOMTOM_API_KEY, abortController.signal)
-      .then(({ lat, lng }) => {
+    resolveLocation(address, gpsTarget, TOMTOM_API_KEY, abortController.signal, selectedMatch)
+      .then(({ address: matched, lat, lng }) => {
         if (abortController.signal.aborted) return
         setResolvedLocationKey(locationKey)
+        setMatchedLabel(matched)
         finishGeocode('success', { matched: true })
         if (!gpsTarget) pushRecentSearch(address)
         else {
@@ -3168,12 +3193,8 @@ function MapPage() {
           // location, and clear loaded-bounds refs so layer move handlers
           // refetch for the new viewport. Layer toggle React state stays put.
           const map = mapRef.current
-          if (homeMarkerRef.current) {
-            homeMarkerRef.current.remove()
-            homeMarkerRef.current = null
-          }
           homeMarkerRef.current = L.marker([lat, lng], { icon: houseIcon })
-            .bindTooltip(homeTooltipHtml(address), { direction: 'top', offset: [0, -18], className: 'location-tooltip' })
+            .bindTooltip(homeTooltipHtml(matched), { direction: 'top', offset: [0, -18], className: 'location-tooltip' })
             .addTo(map)
           // Reset loaded-bounds so layers refetch when we land at the new viewport.
           airportLoadedBoundsRef.current = null
@@ -3274,7 +3295,7 @@ function MapPage() {
         })
 
         homeMarkerRef.current = L.marker([lat, lng], { icon: houseIcon })
-          .bindTooltip(homeTooltipHtml(address), { direction: 'top', offset: [0, -18], className: 'location-tooltip' })
+          .bindTooltip(homeTooltipHtml(matched), { direction: 'top', offset: [0, -18], className: 'location-tooltip' })
           .addTo(map)
 
         // Defer noise layer creation until the user toggles it on — the
@@ -3439,6 +3460,7 @@ function MapPage() {
           return
         }
         finishGeocode('error')
+        setAddressUnconfirmed(err instanceof UnconfirmedAddressError)
         setStatus('error')
         setErrorMsg(err instanceof Error ? err.message : 'Location lookup failed. Retry or enter an address.')
       })
@@ -3451,7 +3473,7 @@ function MapPage() {
     // runLocationAnalysis, loadIndustrialData, or industrialVisible would
     // re-init the entire map on unrelated re-renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [address, gpsTarget, locationError, locationKey, locationAttempt, navigate])
+  }, [address, gpsTarget, selectedMatch, locationError, locationKey, locationAttempt, navigate])
 
   useEffect(() => {
     if (status !== 'ready' || !gpsTarget || !mapRef.current) return
@@ -5638,6 +5660,7 @@ function MapPage() {
 
   return (
     <div className="map-page">
+      <div className="map-background" inert={mobilePanels && (layerPanelOpen || reportOpen || detailOpen)}>
       <header className="map-header">
         <button
           className="map-home-button"
@@ -5657,13 +5680,13 @@ function MapPage() {
               type="button"
               className="header-address"
               onClick={startEditingAddress}
-              title={`${address} — click to change`}
+              title={`${displayAddress} — click to change`}
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
                 <circle cx="12" cy="10" r="3" />
               </svg>
-              <span className="header-address-text">{address}</span>
+              <span className="header-address-text">{displayAddress}</span>
               <svg className="header-address-edit-hint" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
                 <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
@@ -5690,6 +5713,11 @@ function MapPage() {
                 placeholder="Street address, city, state"
                 autoComplete="off"
                 aria-label="Analyze a different address"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={showAddressSuggestions}
+                aria-controls={showAddressSuggestions ? 'map-suggestions' : undefined}
+                aria-activedescendant={showAddressSuggestions && activeSuggestionIndex >= 0 ? `map-suggestion-${activeSuggestionIndex}` : undefined}
               />
               <button
                 type="button"
@@ -5713,12 +5741,15 @@ function MapPage() {
                 )}
               </button>
               {showAddressSuggestions && (
-                <ul className="header-address-suggestions">
+                <ul className="header-address-suggestions" id="map-suggestions" role="listbox">
                   {addressSuggestions.map((s, i) => {
                     const { primary, secondary } = addressSuggestionLines(s)
                     return (
                     <li
                       key={s.id}
+                      id={`map-suggestion-${i}`}
+                      role="option"
+                      aria-selected={i === activeSuggestionIndex}
                       className={`header-address-suggestion ${i === activeSuggestionIndex ? 'active' : ''}`}
                       onMouseDown={() => selectAddressSuggestion(s)}
                       onMouseEnter={() => setActiveSuggestionIndex(i)}
@@ -5852,14 +5883,14 @@ function MapPage() {
         )}
         {status === 'error' && (
           <div className="map-overlay error">
-            <p>{errorMsg}</p>
+            <p role="alert">{errorMsg}</p>
             <div className="map-error-actions">
-              <button
+              {!addressUnconfirmed && <button
                 className="retry-button"
                 onClick={retryAnalysis}
               >
                 Retry
-              </button>
+              </button>}
               <button
                 className="retry-button retry-button-secondary"
                 onClick={startEditingAddress}
@@ -5916,11 +5947,11 @@ function MapPage() {
       {/* Floating action buttons (mobile bottom FABs + desktop open chips) */}
       {!layerPanelOpen && (
         <button
+          ref={layerTriggerRef}
           className="layer-toggle-btn"
           onClick={() => {
-            const isMobile = typeof window !== 'undefined' && window.matchMedia('(max-width: 768px)').matches
             setLayerPanelOpen(true)
-            if (isMobile) setAnalysisPanelOpen(false)
+            if (mobilePanels) setAnalysisPanelOpen(false)
           }}
           aria-label="Open Map Layers panel"
         >
@@ -5928,13 +5959,13 @@ function MapPage() {
           <span className="fab-label">Map Layers</span>
         </button>
       )}
-      {!analysisPanelOpen && (
+      {!analysisPanelOpen && reportReady && (
         <button
+          ref={reportTriggerRef}
           className="analysis-toggle-btn"
           onClick={() => {
-            const isMobile = typeof window !== 'undefined' && window.matchMedia('(max-width: 768px)').matches
             setAnalysisPanelOpen(true)
-            if (isMobile) setLayerPanelOpen(false)
+            if (mobilePanels) setLayerPanelOpen(false)
             setSheetHeight(null)
           }}
           aria-label="Open analysis"
@@ -6008,13 +6039,22 @@ function MapPage() {
           </aside>
         </div>
       )}
+      </div>
 
       {/* Mobile backdrop */}
       {(layerPanelOpen || (analysisPanelOpen && reportReady)) && (
         <div className="mobile-panel-backdrop" onClick={() => { setLayerPanelOpen(false); setAnalysisPanelOpen(false) }} />
       )}
 
-      <aside ref={layerSheetRef} className={`layer-panel${layerPanelOpen ? ' is-open' : ''}`}>
+      <aside
+        ref={layerSheetRef}
+        inert={!layerPanelOpen || (mobilePanels && (reportOpen || detailOpen || tourOpen))}
+        tabIndex={-1}
+        role={mobilePanels ? 'dialog' : undefined}
+        aria-modal={mobilePanels && layerPanelOpen ? true : undefined}
+        aria-label="Map layers"
+        className={`layer-panel${layerPanelOpen ? ' is-open' : ''}`}
+      >
         <div
           className="layer-drag-handle"
           onTouchStart={handleLayerTouchStart}
@@ -6677,6 +6717,16 @@ function MapPage() {
       {/* Recon Report Panel */}
       <aside
         ref={sheetRef}
+        inert={!reportOpen || (mobilePanels && (detailOpen || tourOpen || showAbout || shareModalOpen))}
+        tabIndex={-1}
+        role={mobilePanels ? 'dialog' : undefined}
+        aria-modal={mobilePanels && reportOpen ? true : undefined}
+        aria-labelledby="report-title"
+        onFocusCapture={(event) => { reportActionRef.current = event.target }}
+        onClickCapture={(event) => {
+          const action = event.target instanceof Element && event.target.closest<HTMLElement>('button, [role="button"]')
+          if (action) reportActionRef.current = action
+        }}
         className={`analysis-panel${analysisPanelOpen ? ' is-open' : ''}`}
         style={{ ...(analysisPanelOpen && sheetHeight != null ? { maxHeight: `${sheetHeight}vh` } : {}), ...(!reportReady ? { display: 'none' } : {}) }}
       >
@@ -6689,16 +6739,16 @@ function MapPage() {
           <div className="analysis-drag-bar" />
         </div>
         <div className="analysis-header">
-          <h2>Recon Report</h2>
+          <h2 id="report-title">Recon Report</h2>
           <button type="button" className="analysis-close" onClick={() => setAnalysisPanelOpen(false)} aria-label="Close analysis">×</button>
         </div>
-        {gpsTarget && (
-          <div className="analysis-location-context">
-            <strong>{address}</strong>
+        <div className="analysis-location-context">
+          <strong>{displayAddress}</strong>
+          {gpsTarget && <>
             <p>{gpsAccuracyText(gpsTarget)}</p>
             <p>Location captured: {new Date(gpsTarget.capturedAt).toLocaleString()}</p>
-          </div>
-        )}
+          </>}
+        </div>
         {!analysisResults.loading && (() => {
           const grade = computeLocationGrade(analysisResults)
           const expanded = analysisDetail === 'score'
@@ -6892,9 +6942,18 @@ function MapPage() {
         </div>
       )}
       {reportReady && analysisDetail && (
+        <aside
+          ref={detailDialogRef}
+          inert={shareModalOpen || showAbout || compareOpen || tourOpen || devTodosOpen}
+          tabIndex={-1}
+          className="analysis-popout"
+          role="dialog"
+          aria-modal={mobilePanels}
+          aria-label="Analysis detail"
+        >
         <LazyLoadErrorBoundary
           fallback={(
-            <aside className="analysis-popout" role="alert" aria-label="Analysis detail failed to load">
+            <div role="alert" aria-label="Analysis detail failed to load">
               <div className="analysis-popout-header">
                 <strong>Couldn't load analysis details</strong>
                 <button
@@ -6910,22 +6969,22 @@ function MapPage() {
                   Reload LandRecon
                 </button>
               </div>
-            </aside>
+            </div>
           )}
         >
           <Suspense
             fallback={(
-              <aside className="analysis-popout" role="status" aria-label="Loading analysis detail">
+              <div role="status" aria-label="Loading analysis detail">
                 <div className="analysis-popout-header"><strong>Loading details…</strong></div>
                 <div className="analysis-popout-body"><div className="spinner" /></div>
-              </aside>
+              </div>
             )}
           >
             <AnalysisDetailPanel
               analysisDetail={analysisDetail}
               analysisResults={analysisResults}
               pendingFactors={getPendingSavedAnalysisFactors(analysisResults, analysisProgress)}
-              address={address}
+              address={displayAddress}
               workAddress={workAddress}
               workAddressEditing={workAddressEditing}
               workAddressDraft={workAddressDraft}
@@ -6943,6 +7002,7 @@ function MapPage() {
             />
           </Suspense>
         </LazyLoadErrorBoundary>
+        </aside>
       )}
 
       {shareModalOpen && (
@@ -6955,6 +7015,7 @@ function MapPage() {
           isGps={!!gpsTarget}
           address={address}
           onClose={closeShareModal}
+          returnFocus={reportActionRef}
         />
       )}
 
@@ -6974,6 +7035,7 @@ function MapPage() {
       {reportReady && tourOpen && (
         <Suspense fallback={null}>
           <GuidedTour
+          returnFocus={tourTriggerRef}
           onComplete={() => {
             setTourOpen(false)
             setLayerPanelOpen(false)
