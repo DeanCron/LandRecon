@@ -16,10 +16,20 @@ const street = {
   address: { ...avenue.address, streetName: '5th Street', municipality: 'Brooklyn', postalCode: '11215' },
   position: { lat: 40.672, lon: -73.9842 },
 }
+// PMTiles v3 header followed by an empty, uncompressed root directory.
+const emptyNoiseArchive = Buffer.alloc(128)
+emptyNoiseArchive.write('PMTiles')
+emptyNoiseArchive[7] = 3
+emptyNoiseArchive.writeBigUInt64LE(127n, 8)
+emptyNoiseArchive.writeBigUInt64LE(1n, 16)
+emptyNoiseArchive[97] = 1
 try {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, geolocation: fix, permissions: ['geolocation'] })
   const requests = []
   const errors = []
+  let superfundAvailable = false
+  let superfundRequests = 0
+  let noiseUnavailable = false
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url())
     if (url.pathname.includes('/search/2/search/')) {
@@ -33,7 +43,14 @@ try {
       requests.push(url.href)
       return route.fulfill({ json: { results: [street] } })
     }
-    if (url.pathname.includes('FAC_Superfund_Site_Boundaries_EPA_Public')) return route.fulfill({ status: 503 })
+    if (url.pathname.includes('FAC_Superfund_Site_Boundaries_EPA_Public')) {
+      superfundRequests++
+      return superfundAvailable ? route.fulfill({ json: { features: [] } }) : route.fulfill({ status: 503 })
+    }
+    if (url.pathname.endsWith('/airport-noise.pmtiles')) {
+      return noiseUnavailable ? route.abort() : route.fulfill({ body: emptyNoiseArchive, contentType: 'application/octet-stream' })
+    }
+    if (url.pathname === '/maps/api/staticmap') return route.fulfill({ status: 503 })
     if (url.pathname === '/data/data-centers.json') {
       return route.fulfill({ json: [1, 2, 3].map((id) => ({
         name: `Fixture facility ${id}`, lat: fix.latitude, lng: fix.longitude, status: 'Operational',
@@ -78,10 +95,17 @@ try {
 
   const report = page.locator('.analysis-panel')
   assert.equal(await page.locator('.tour-overlay').count(), 0)
-  assert.match(await report.locator('.analysis-score-coverage').innerText(), /checks lack data/)
+  assert.match(await report.locator('.analysis-score-coverage').innerText(), /score uses only available data/)
+  assert.match(await report.locator('.analysis-report-progress').innerText(), /All 12 checks finished/)
   assert.match(await report.locator('.analysis-score-drivers').innerText(), /Data Centers/)
   const unavailable = report.getByRole('button', { name: /Superfund data unavailable/ })
   assert.match(await unavailable.locator('..').getAttribute('class'), /\bunavailable\b/)
+  await report.getByRole('heading', { name: 'Data unavailable', exact: true }).waitFor()
+  const recovery = report.locator('.analysis-error-banner')
+  const retryAll = recovery.getByRole('button', { name: 'Run all checks again', exact: true })
+  await retryAll.waitFor()
+  assert.match(await retryAll.getAttribute('aria-describedby'), /report-recovery-description/)
+  assert.match(await recovery.getByRole('alert').innerText(), /clears the current results/)
   const dataCenters = report.getByRole('button', { name: /Data Centers.*Impacts not measured/ })
   assert.match(await dataCenters.locator('..').getAttribute('class'), /\bnearby\b/)
   assert.ok(await report.evaluate((panel) => {
@@ -124,7 +148,9 @@ try {
   for (const [width, height] of [[320, 568], [375, 667], [390, 844], [844, 390], [1280, 800]]) {
     await page.setViewportSize({ width, height })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `No page overflow at ${width}px`)
-    for (const selector of ['.map-score-location', '.analysis-action-btn', '.analysis-close', '.analysis-score-disclosure']) {
+    assert.ok(await recovery.evaluate((el) => el.clientWidth >= el.parentElement.clientWidth - 2),
+      `Recovery should span the findings grid at ${width}px`)
+    for (const selector of ['.map-score-location', '.analysis-action-btn', '.analysis-close', '.analysis-score-disclosure', '.analysis-error-banner-btn']) {
       for (const action of await page.locator(selector).all()) {
         if (!await action.isVisible()) continue
         const rect = await action.boundingBox()
@@ -137,10 +163,32 @@ try {
     if (artifacts && (width === 390 || width === 1280)) {
       await page.locator('.analysis-panel').evaluate((panel) => { panel.scrollTop = 0 })
       await page.screenshot({ path: join(artifacts, `gps-report-${width}.png`) })
+      await recovery.screenshot({ path: join(artifacts, `report-recovery-${width}.png`) })
     }
   }
 
+  await page.setViewportSize({ width: 320, height: 568 })
+  assert.ok(await recovery.evaluate((el) => {
+    const root = document.documentElement
+    const previous = root.style.fontSize
+    try {
+      root.style.fontSize = '200%'
+      return [el, ...el.children].every((node) => node.scrollWidth <= node.clientWidth)
+    } finally {
+      root.style.fontSize = previous
+    }
+  }), 'Recovery copy must fit at 200% text size in a 320px viewport')
+
   await page.setViewportSize({ width: 390, height: 844 })
+  const superfundRequestsBeforeRetry = superfundRequests
+  superfundAvailable = true
+  await retryAll.focus()
+  await page.keyboard.press('Enter')
+  await unavailable.waitFor({ state: 'detached' })
+  await report.locator('.analysis-report-progress').filter({ hasText: 'All 12 checks finished.' }).waitFor()
+  assert.ok(superfundRequests > superfundRequestsBeforeRetry, 'Running all checks again must retry the failed provider')
+  assert.equal(await unavailable.count(), 0)
+
   const save = page.getByRole('button', { name: 'Save for comparison' })
   await save.waitFor({ state: 'visible' })
   await page.waitForFunction(() => document.querySelector('.analysis-save-btn:enabled'), null, { timeout: 90000 })
@@ -164,6 +212,23 @@ try {
   await page.getByText('This link reveals the analyzed GPS location', { exact: false }).waitFor()
   const shareLink = await page.locator('.share-modal-input').inputValue()
   assert.equal(new URL(shareLink).searchParams.get('lat'), String(fix.latitude))
+
+  const noiseFailureLink = new URL(shareLink)
+  noiseFailureLink.searchParams.set('lat', String(fix.latitude + 0.01))
+  const noisePage = await context.newPage()
+  noisePage.on('pageerror', (error) => errors.push(error.message))
+  noiseUnavailable = true
+  await noisePage.goto(noiseFailureLink.href)
+  const noiseRecovery = noisePage.locator('.analysis-error-banner')
+  const reloadPage = noiseRecovery.getByRole('button', { name: 'Reload page', exact: true })
+  await reloadPage.waitFor()
+  assert.match(await noiseRecovery.getByRole('alert').innerText(), /Airport noise data didn’t load/)
+  noiseUnavailable = false
+  await Promise.all([noisePage.waitForEvent('framenavigated', { predicate: (frame) => frame === noisePage.mainFrame() }), reloadPage.click()])
+  await noisePage.locator('.analysis-report-progress').filter({ hasText: 'All 12 checks finished.' }).waitFor()
+  assert.equal(await reloadPage.count(), 0, 'A successful airport noise retry should remove the reload action')
+  await noisePage.close()
+
   await page.goto(shareLink)
   await page.locator('.analysis-location-context').waitFor({ state: 'visible' })
   for (const key of ['address', 'lat', 'lng', 'accuracy', 'capturedAt', 'locationLabel']) {
@@ -242,7 +307,7 @@ try {
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.activeElement?.matches('.analysis-toggle-btn'))
   assert.deepEqual(errors, [], 'No uncaught browser errors')
-  console.log('Location report browser checks passed: GPS, address mismatch recovery, keyboard focus, phone layouts, PDF, and sharing.')
+  console.log('Location report browser checks passed: GPS, address and report recovery, keyboard focus, phone layouts, PDF, and sharing.')
 } finally {
   await browser.close()
 }

@@ -612,50 +612,40 @@
 
 .analysis-error-banner {
   display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin: 8px 12px 0;
   padding: 8px 12px;
   background: rgba(255, 204, 2, 0.1);
   border: 1px solid rgba(255, 204, 2, 0.4);
   border-radius: 8px;
-  font-size: 0.8rem;
-}
-
-.analysis-error-banner-icon {
-  flex: 0 0 auto;
-  font-size: 0.95rem;
-  line-height: 1;
+  font-size: 0.875rem;
 }
 
 .analysis-error-banner-text {
-  flex: 1 1 auto;
+  flex: 1 1 10rem;
+  margin: 0;
+  line-height: 1.45;
   color: var(--color-text);
 }
 
 .analysis-error-banner-btn {
-  flex: 0 0 auto;
-  margin-left: auto;
-  padding: 4px 12px;
-  font-size: 0.72rem;
-  font-family: inherit;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 12px;
+  font: inherit;
   font-weight: 600;
-  color: var(--color-primary);
+  color: var(--color-text);
   background: transparent;
-  border: 1px solid var(--color-primary);
-  border-radius: 999px;
+  border: 1px solid var(--color-text-muted);
+  border-radius: 6px;
   cursor: pointer;
   transition: background-color 0.15s, color 0.15s;
 }
 
-.analysis-error-banner-btn:hover:not(:disabled) {
-  background: var(--color-primary);
-  color: #fff;
-}
-
-.analysis-error-banner-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
+.analysis-error-banner-btn:hover {
+  background: var(--color-bg);
 }
 
 .layer-panel {

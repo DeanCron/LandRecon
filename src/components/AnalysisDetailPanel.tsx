@@ -205,16 +205,12 @@ export default function AnalysisDetailPanel({
               <>
                 {analysisResults.noiseError ? (
                   <>
-                    <p className="analysis-expand-level clear">Airport noise data couldn't be loaded for this location.</p>
-                    <div className="analysis-expand-rec">
-                      <strong>Why this matters</strong>
-                      <p>
-                        This result is unknown, not a clean bill of health. Reload LandRecon and
-                        re-analyze the address to retry the airport noise dataset.
-                      </p>
-                    </div>
+                    <p className="analysis-expand-level">
+                      Airport noise data didn&apos;t load. That doesn&apos;t mean the location is quiet.
+                      Reload the page to try the check again.
+                    </p>
                     <button type="button" className="analysis-expand-retry" onClick={() => window.location.reload()}>
-                      Reload LandRecon
+                      Reload page
                     </button>
                   </>
                 ) : analysisResults.noiseLevel ? (
@@ -264,7 +260,7 @@ export default function AnalysisDetailPanel({
             {analysisDetail === 'superfunds' && (
               <>
                 {analysisResults.superfundError ? (
-                  <p className="analysis-expand-level">Superfund data unavailable. Retry the report or check EPA records for this location.</p>
+                  <p className="analysis-expand-level">The Superfund check didn&apos;t return data. Return to the report for retry options, or check EPA records for this location.</p>
                 ) : analysisResults.superfunds.length > 0 ? (
                   <>
                     <div className="analysis-expand-rec">
@@ -565,7 +561,7 @@ export default function AnalysisDetailPanel({
             {analysisDetail === 'datacenters' && (
               <>
                 {analysisResults.dataCenterError ? (
-                  <p className="analysis-expand-level">Data center data unavailable. Retry the report to check for nearby facilities.</p>
+                  <p className="analysis-expand-level">Couldn&apos;t check for nearby data centers. Return to the report for retry options.</p>
                 ) : analysisResults.dataCenters.length > 0 ? (
                   <>
                     <div className="analysis-expand-rec">
@@ -850,7 +846,7 @@ export default function AnalysisDetailPanel({
             {analysisDetail === 'er' && (
               <>
                 {analysisResults.erError ? (
-                  <p className="analysis-expand-level">ER search unavailable. Retry the report to check for emergency rooms nearby.</p>
+                  <p className="analysis-expand-level">Couldn&apos;t check for nearby emergency rooms. Return to the report for retry options.</p>
                 ) : analysisResults.nearestER ? (() => {
                   const dist = analysisResults.nearestER.distanceMi
                   const sev = erSeverity(dist)
