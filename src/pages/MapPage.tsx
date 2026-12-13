@@ -20,6 +20,8 @@ import { rememberMapAddress, rememberMapGps, resolveMapAddress, resolveMapGps, r
 import { gpsAccuracyText, locationIdentity, setGpsTargetParams } from '../utils/locationTarget'
 import { resolveLocation } from '../utils/resolveLocation'
 import { useCurrentLocation } from '../hooks/useCurrentLocation'
+import { useModalDialog } from '../hooks/useModalDialog'
+import { disclosureProps } from '../utils/disclosureProps'
 import { cachedPlacesSearchText } from '../utils/placesCache'
 import { LEGEND_BANDS } from '../noise/legend'
 import type { DistrictLayerId } from '../utils/districtsLayer'
@@ -218,6 +220,7 @@ import {
 } from '../map/analysisConfig'
 import type { AnalysisDetail, AnalysisResults } from '../map/analysisTypes'
 import { NPL_STATUS_INFO } from '../map/analysisPresentation'
+import { qualitySummaryText } from '../map/evidence'
 
 // Enforce one consistent map-marker interaction on every device: hover shows
 // the simple tooltip (desktop only) and a click/tap opens the detailed popup.
@@ -1012,6 +1015,8 @@ function MapPage() {
     return window.matchMedia('(min-width: 769px)').matches
   })
   const [showAbout, setShowAbout] = useState(false)
+  const aboutDialogRef = useModalDialog(showAbout, () => setShowAbout(false))
+  const compareDialogRef = useModalDialog(compareOpen, () => setCompareOpen(false))
 
   // Mobile bottom sheet drag state
   const sheetRef = useRef<HTMLElement>(null)
@@ -1197,6 +1202,8 @@ function MapPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
+      // Compare/About dialogs own Escape via useModalDialog.
+      if (compareOpen || showAbout) return
       if (devTodosOpen) {
         setDevTodosOpen(false)
         return
@@ -1226,7 +1233,7 @@ function MapPage() {
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [shareModalOpen, analysisDetail, expMenuOpen, layerPanelOpen, analysisPanelOpen, devTodosOpen])
+  }, [shareModalOpen, analysisDetail, expMenuOpen, layerPanelOpen, analysisPanelOpen, devTodosOpen, compareOpen, showAbout])
 
   // Show FAB tooltip hints once on mobile, dismiss on first tap
   const buildShareUrl = useCallback((): string => {
@@ -5963,6 +5970,8 @@ function MapPage() {
       {compareOpen && savedAnalyses.length > 0 && (
         <div className="compare-panel-overlay" onClick={() => setCompareOpen(false)}>
           <aside
+            ref={compareDialogRef}
+            tabIndex={-1}
             className="compare-panel"
             onClick={(e) => e.stopPropagation()}
             role="dialog"
@@ -6792,7 +6801,19 @@ function MapPage() {
           const grade = computeLocationGrade(analysisResults)
           return (
             <>
-              <div className="analysis-score-bar" onClick={() => { if (!showScoreBreakdown) trackEvent('score_breakdown_open', { grade: grade.letter }); setShowScoreBreakdown(!showScoreBreakdown); setAnalysisDetail(showScoreBreakdown ? null : 'score') }} style={{ cursor: 'pointer' }} title="Click for score breakdown">
+              <div
+                className="analysis-score-bar"
+                {...disclosureProps({
+                  expanded: showScoreBreakdown,
+                  onToggle: () => {
+                    if (!showScoreBreakdown) trackEvent('score_breakdown_open', { grade: grade.letter })
+                    setShowScoreBreakdown(!showScoreBreakdown)
+                    setAnalysisDetail(showScoreBreakdown ? null : 'score')
+                  },
+                })}
+                style={{ cursor: 'pointer' }}
+                title="Show score breakdown"
+              >
                 <div className={`analysis-chevron${showScoreBreakdown ? ' expanded' : ''}`}>‹</div>
                 <div className="analysis-grade" style={{ '--grade-color': grade.color } as React.CSSProperties}>{grade.letter}</div>
                 <div className="analysis-score-label">
@@ -6801,6 +6822,7 @@ function MapPage() {
                   <div className="analysis-score-track" aria-hidden="true">
                     <span style={{ width: `${Math.round(grade.pct * 100)}%` }} />
                   </div>
+                  <span className="analysis-score-quality">Data: {qualitySummaryText(grade.quality)}</span>
                 </div>
               </div>
             </>
@@ -6871,7 +6893,7 @@ function MapPage() {
 
       {showAbout && (
         <div className="about-overlay" onClick={() => setShowAbout(false)}>
-          <div className="about-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="report-about-title">
+          <div ref={aboutDialogRef} tabIndex={-1} className="about-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="report-about-title">
             <div className="about-header">
               <h2 id="report-about-title">About LandRecon</h2>
               <button className="about-close" onClick={() => setShowAbout(false)} aria-label="Close About">×</button>
@@ -7052,7 +7074,7 @@ function MapPage() {
             {
               selector: '.analysis-save-btn',
               title: '⭐ Save & Compare',
-              content: 'Save this location to stack it up against others. Saved spots show up in a Compare pill at the bottom of the map — open it to see every location ranked side-by-side, best match first.',
+              content: 'Save this location to stack it up against others. Saved spots show up in a Compare pill at the bottom of the map — open it to see every location ranked side-by-side by Recon score, highest first.',
               position: 'left',
               beforeShow: () => { setAnalysisPanelOpen(true); setLayerPanelOpen(false) },
             },
@@ -7133,11 +7155,7 @@ function AnalysisReportCardsInner({
                 <div className={`analysis-card ${severity}`} key="noise">
                   <div
                     className={`analysis-item${pNoise ? '' : ' clickable'}`}
-                    onClick={() => {
-                      if (pNoise) return
-                      if (analysisDetail === 'noise') setAnalysisDetail(null)
-                      else setAnalysisDetail('noise')
-                    }}
+                    {...disclosureProps({ expanded: analysisDetail === 'noise', disabled: pNoise, onToggle: () => setAnalysisDetail(analysisDetail === 'noise' ? null : 'noise') })}
                     aria-busy={pNoise || undefined}
                   >
                     <div className={`analysis-chevron${analysisDetail === 'noise' ? ' expanded' : ''}${pNoise ? ' hidden' : ''}`}>‹</div>
@@ -7159,11 +7177,7 @@ function AnalysisReportCardsInner({
                 <div className={`analysis-card ${severity}`} key="superfunds">
                   <div
                     className={`analysis-item${pSF ? '' : ' clickable'}`}
-                    onClick={() => {
-                      if (pSF) return
-                      if (analysisDetail === 'superfunds') setAnalysisDetail(null)
-                      else setAnalysisDetail('superfunds')
-                    }}
+                    {...disclosureProps({ expanded: analysisDetail === 'superfunds', disabled: pSF, onToggle: () => setAnalysisDetail(analysisDetail === 'superfunds' ? null : 'superfunds') })}
                     aria-busy={pSF || undefined}
                   >
                     <div className={`analysis-chevron${analysisDetail === 'superfunds' ? ' expanded' : ''}${pSF ? ' hidden' : ''}`}>‹</div>
@@ -7187,11 +7201,7 @@ function AnalysisReportCardsInner({
                 <div className={`analysis-card ${severity}`} key="er">
                   <div
                     className={`analysis-item${pER ? '' : ' clickable'}`}
-                    onClick={() => {
-                      if (pER) return
-                      if (analysisDetail === 'er') setAnalysisDetail(null)
-                      else setAnalysisDetail('er')
-                    }}
+                    {...disclosureProps({ expanded: analysisDetail === 'er', disabled: pER, onToggle: () => setAnalysisDetail(analysisDetail === 'er' ? null : 'er') })}
                     aria-busy={pER || undefined}
                   >
                     <div className={`analysis-chevron${analysisDetail === 'er' ? ' expanded' : ''}${pER ? ' hidden' : ''}`}>‹</div>
@@ -7215,11 +7225,7 @@ function AnalysisReportCardsInner({
                 <div className={`analysis-card ${severity}`} key="datacenters">
                   <div
                     className={`analysis-item${pDC ? '' : ' clickable'}`}
-                    onClick={() => {
-                      if (pDC) return
-                      if (analysisDetail === 'datacenters') setAnalysisDetail(null)
-                      else setAnalysisDetail('datacenters')
-                    }}
+                    {...disclosureProps({ expanded: analysisDetail === 'datacenters', disabled: pDC, onToggle: () => setAnalysisDetail(analysisDetail === 'datacenters' ? null : 'datacenters') })}
                     aria-busy={pDC || undefined}
                   >
                     <div className={`analysis-chevron${analysisDetail === 'datacenters' ? ' expanded' : ''}${pDC ? ' hidden' : ''}`}>‹</div>
@@ -7254,11 +7260,7 @@ function AnalysisReportCardsInner({
                 <div className={`analysis-card ${severity}`} key="crowd">
                   <div
                     className={`analysis-item${pCrowd ? '' : ' clickable'}`}
-                    onClick={() => {
-                      if (pCrowd) return
-                      if (analysisDetail === 'crowd') setAnalysisDetail(null)
-                      else setAnalysisDetail('crowd')
-                    }}
+                    {...disclosureProps({ expanded: analysisDetail === 'crowd', disabled: pCrowd, onToggle: () => setAnalysisDetail(analysisDetail === 'crowd' ? null : 'crowd') })}
                     aria-busy={pCrowd || undefined}
                   >
                     <div className={`analysis-chevron${analysisDetail === 'crowd' ? ' expanded' : ''}${pCrowd ? ' hidden' : ''}`}>‹</div>
@@ -7292,11 +7294,7 @@ function AnalysisReportCardsInner({
                 <div className={`analysis-card ${severity}`} key="railroad">
                   <div
                     className={`analysis-item${pRailroad ? '' : ' clickable'}`}
-                    onClick={() => {
-                      if (pRailroad) return
-                      if (analysisDetail === 'railroad') setAnalysisDetail(null)
-                      else setAnalysisDetail('railroad')
-                    }}
+                    {...disclosureProps({ expanded: analysisDetail === 'railroad', disabled: pRailroad, onToggle: () => setAnalysisDetail(analysisDetail === 'railroad' ? null : 'railroad') })}
                     aria-busy={pRailroad || undefined}
                   >
                     <div className={`analysis-chevron${analysisDetail === 'railroad' ? ' expanded' : ''}${pRailroad ? ' hidden' : ''}`}>‹</div>
@@ -7332,11 +7330,7 @@ function AnalysisReportCardsInner({
                 <div className={`analysis-card ${severity}`} key="flood">
                   <div
                     className={`analysis-item${pFlood ? '' : ' clickable'}`}
-                    onClick={() => {
-                      if (pFlood) return
-                      if (analysisDetail === 'flood') setAnalysisDetail(null)
-                      else setAnalysisDetail('flood')
-                    }}
+                    {...disclosureProps({ expanded: analysisDetail === 'flood', disabled: pFlood, onToggle: () => setAnalysisDetail(analysisDetail === 'flood' ? null : 'flood') })}
                     aria-busy={pFlood || undefined}
                   >
                     <div className={`analysis-chevron${analysisDetail === 'flood' ? ' expanded' : ''}${pFlood ? ' hidden' : ''}`}>‹</div>
@@ -7372,11 +7366,7 @@ function AnalysisReportCardsInner({
                 <div className={`analysis-card ${severity}`} key="wildfire">
                   <div
                     className={`analysis-item${pWildfire ? '' : ' clickable'}`}
-                    onClick={() => {
-                      if (pWildfire) return
-                      if (analysisDetail === 'wildfire') setAnalysisDetail(null)
-                      else setAnalysisDetail('wildfire')
-                    }}
+                    {...disclosureProps({ expanded: analysisDetail === 'wildfire', disabled: pWildfire, onToggle: () => setAnalysisDetail(analysisDetail === 'wildfire' ? null : 'wildfire') })}
                     aria-busy={pWildfire || undefined}
                   >
                     <div className={`analysis-chevron${analysisDetail === 'wildfire' ? ' expanded' : ''}${pWildfire ? ' hidden' : ''}`}>‹</div>
@@ -7412,11 +7402,7 @@ function AnalysisReportCardsInner({
                 <div className={`analysis-card ${severity}`} key="seismic">
                   <div
                     className={`analysis-item${pSeismic ? '' : ' clickable'}`}
-                    onClick={() => {
-                      if (pSeismic) return
-                      if (analysisDetail === 'seismic') setAnalysisDetail(null)
-                      else setAnalysisDetail('seismic')
-                    }}
+                    {...disclosureProps({ expanded: analysisDetail === 'seismic', disabled: pSeismic, onToggle: () => setAnalysisDetail(analysisDetail === 'seismic' ? null : 'seismic') })}
                     aria-busy={pSeismic || undefined}
                   >
                     <div className={`analysis-chevron${analysisDetail === 'seismic' ? ' expanded' : ''}${pSeismic ? ' hidden' : ''}`}>‹</div>
@@ -7452,11 +7438,7 @@ function AnalysisReportCardsInner({
                 <div className={`analysis-card ${severity}`} key="tornado">
                   <div
                     className={`analysis-item${pTornado ? '' : ' clickable'}`}
-                    onClick={() => {
-                      if (pTornado) return
-                      if (analysisDetail === 'tornado') setAnalysisDetail(null)
-                      else setAnalysisDetail('tornado')
-                    }}
+                    {...disclosureProps({ expanded: analysisDetail === 'tornado', disabled: pTornado, onToggle: () => setAnalysisDetail(analysisDetail === 'tornado' ? null : 'tornado') })}
                     aria-busy={pTornado || undefined}
                   >
                     <div className={`analysis-chevron${analysisDetail === 'tornado' ? ' expanded' : ''}${pTornado ? ' hidden' : ''}`}>‹</div>
@@ -7492,11 +7474,7 @@ function AnalysisReportCardsInner({
                 <div className={`analysis-card ${severity}`} key="broadband">
                   <div
                     className={`analysis-item${bbLoading ? '' : ' clickable'}`}
-                    onClick={() => {
-                      if (bbLoading) return
-                      if (analysisDetail === 'broadband') setAnalysisDetail(null)
-                      else setAnalysisDetail('broadband')
-                    }}
+                    {...disclosureProps({ expanded: analysisDetail === 'broadband', disabled: bbLoading, onToggle: () => setAnalysisDetail(analysisDetail === 'broadband' ? null : 'broadband') })}
                     aria-busy={bbLoading || undefined}
                   >
                     <div className={`analysis-chevron${analysisDetail === 'broadband' ? ' expanded' : ''}${bbLoading ? ' hidden' : ''}`}>‹</div>
@@ -7531,11 +7509,7 @@ function AnalysisReportCardsInner({
                 <div className={`analysis-card ${severity}`} key="commute">
                   <div
                     className={`analysis-item${commuteLoading ? '' : ' clickable'}`}
-                    onClick={() => {
-                      if (commuteLoading) return
-                      if (analysisDetail === 'commute') setAnalysisDetail(null)
-                      else setAnalysisDetail('commute')
-                    }}
+                    {...disclosureProps({ expanded: analysisDetail === 'commute', disabled: commuteLoading, onToggle: () => setAnalysisDetail(analysisDetail === 'commute' ? null : 'commute') })}
                     aria-busy={commuteLoading || undefined}
                   >
                     <div className={`analysis-chevron${analysisDetail === 'commute' ? ' expanded' : ''}${commuteLoading ? ' hidden' : ''}`}>‹</div>
@@ -7565,11 +7539,7 @@ function AnalysisReportCardsInner({
                 <div className={`analysis-card ${severity}`} key="costco">
                   <div
                     className={`analysis-item${analysisResults.costcoLoading ? '' : ' clickable'}`}
-                    onClick={() => {
-                      if (analysisResults.costcoLoading) return
-                      if (analysisDetail === 'costco') setAnalysisDetail(null)
-                      else setAnalysisDetail('costco')
-                    }}
+                    {...disclosureProps({ expanded: analysisDetail === 'costco', disabled: analysisResults.costcoLoading, onToggle: () => setAnalysisDetail(analysisDetail === 'costco' ? null : 'costco') })}
                     aria-busy={analysisResults.costcoLoading || undefined}
                   >
                     <div className={`analysis-chevron${analysisDetail === 'costco' ? ' expanded' : ''}${analysisResults.costcoLoading ? ' hidden' : ''}`}>‹</div>
