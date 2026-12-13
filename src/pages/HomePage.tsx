@@ -16,7 +16,7 @@ import { rememberMapAddress, rememberMapGps } from '../utils/mapAddressState'
 import { useCurrentLocation } from '../hooks/useCurrentLocation'
 import { useModalDialog } from '../hooks/useModalDialog'
 import { useAddressSuggestions } from '../hooks/useAddressSuggestions'
-import { addressSuggestionLines, formatTomTomAddress, type TomTomSuggestion } from '../utils/addressSuggestions'
+import { addressMatch, addressSuggestionLines, formatTomTomAddress, type MatchedAddress, type TomTomSuggestion } from '../utils/addressSuggestions'
 import { locationIdentity } from '../utils/locationTarget'
 import { savedAnalysisState } from '../map/savedAnalyses'
 import { prefetchMapAnalysis, prefetchMapPage } from './mapPageLoader'
@@ -26,6 +26,7 @@ const TOMTOM_API_KEY = import.meta.env.VITE_TOMTOM_API_KEY || ''
 
 function HomePage() {
   const [address, setAddress] = useState('')
+  const [selectedMatch, setSelectedMatch] = useState<MatchedAddress | null>(null)
   const { suggestions, showSuggestions, setShowSuggestions, activeIndex, setActiveIndex, fetchSuggestions, clearSuggestions } = useAddressSuggestions()
   const [showAbout, setShowAbout] = useState(false)
   const [showPrivacy, setShowPrivacy] = useState(false)
@@ -67,7 +68,7 @@ function HomePage() {
     setRecentOpen(false)
     setRecent(pushRecentSearch(trimmed))
     trackEvent('address_search', { source })
-    navigate('/map', { state: rememberMapAddress(trimmed) })
+    navigate('/map', { state: rememberMapAddress(trimmed, source === 'suggestion' ? selectedMatch : null) })
   }
 
   const handleRemoveRecent = (e: React.MouseEvent, value: string) => {
@@ -102,13 +103,16 @@ function HomePage() {
 
   const handleInputChange = (value: string) => {
     cancelLocate()
+    setSelectedMatch(null)
     setAddress(value)
     if (value.trim().length >= 3) prefetchMapAnalysis()
     fetchSuggestions(value)
   }
 
   const selectSuggestion = (suggestion: TomTomSuggestion) => {
-    setAddress(formatTomTomAddress(suggestion))
+    const match = addressMatch(suggestion)
+    setSelectedMatch(match)
+    setAddress(match?.address ?? formatTomTomAddress(suggestion))
     clearSuggestions()
   }
 
@@ -130,7 +134,7 @@ function HomePage() {
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
-    goToAddress(address)
+    goToAddress(address, selectedMatch ? 'suggestion' : 'typed')
   }
 
   const handleUseMyLocation = async () => {
@@ -172,9 +176,11 @@ function HomePage() {
               onFocus={() => suggestions.length > 0 && setShowSuggestions(true)}
               autoComplete="off"
               aria-label="U.S. address to analyze"
+              role="combobox"
               aria-autocomplete="list"
               aria-expanded={showSuggestions}
-              aria-controls="home-suggestions"
+              aria-controls={showSuggestions ? 'home-suggestions' : undefined}
+              aria-activedescendant={showSuggestions && activeIndex >= 0 ? `home-suggestion-${activeIndex}` : undefined}
             />
             <button
               type="button"
@@ -209,6 +215,7 @@ function HomePage() {
                   return (
                   <li
                     key={s.id}
+                    id={`home-suggestion-${i}`}
                     role="option"
                     aria-selected={i === activeIndex}
                     className={`suggestion-item ${i === activeIndex ? 'active' : ''}`}

@@ -112,9 +112,15 @@ export default function AnalysisDetailPanel({
   return (
     <>
       {analysisDetail && !analysisResults.loading && (
-        <aside className="analysis-popout" role="dialog" aria-modal="false" aria-label="Analysis detail">
+        <>
           <div className="analysis-popout-header">
-            <strong>
+            <strong
+              tabIndex={-1}
+              data-dialog-focus
+              ref={(heading) => {
+                if (heading && heading.closest('.analysis-popout') === document.activeElement) heading.focus()
+              }}
+            >
               {analysisDetail === 'score' ? '📊 Score Breakdown' :
                analysisDetail === 'noise' ? '✈️ Airport Noise' :
                analysisDetail === 'superfunds' ? '☢️ Superfund Sites' :
@@ -1124,7 +1130,7 @@ export default function AnalysisDetailPanel({
               )
             })()}
           </div>
-        </aside>
+        </>
       )}
     </>
   )

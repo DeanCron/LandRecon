@@ -1,11 +1,16 @@
 import { confirmUsGpsTarget } from './currentLocation'
 import type { GpsTarget } from './locationTarget'
+import { addressMatch, type MatchedAddress } from './addressSuggestions'
 
-export async function resolveLocation(address: string, gps: GpsTarget | null, apiKey: string, signal: AbortSignal): Promise<{ lat: number; lng: number }> {
+export class UnconfirmedAddressError extends Error {}
+
+export async function resolveLocation(address: string, gps: GpsTarget | null, apiKey: string, signal: AbortSignal, selected?: MatchedAddress | null): Promise<MatchedAddress> {
   if (gps) {
     const confirmed = await confirmUsGpsTarget(gps, apiKey, signal)
-    return { lat: confirmed.lat, lng: confirmed.lng }
+    return { address, lat: confirmed.lat, lng: confirmed.lng }
   }
+  signal.throwIfAborted()
+  if (selected?.address === address) return selected
   const response = await fetch(
     `https://api.tomtom.com/search/2/geocode/${encodeURIComponent(address)}.json?key=${encodeURIComponent(apiKey)}&countrySet=US&limit=1`,
     { signal },
@@ -13,10 +18,7 @@ export async function resolveLocation(address: string, gps: GpsTarget | null, ap
   if (!response.ok) throw new Error('Address lookup failed. Check your connection and try again.')
   const data = await response.json()
   signal.throwIfAborted()
-  const point = data?.results?.[0]?.position
-  if (typeof point?.lat !== 'number' || !Number.isFinite(point.lat) || Math.abs(point.lat) > 90
-    || typeof point?.lon !== 'number' || !Number.isFinite(point.lon) || Math.abs(point.lon) > 180) {
-    throw new Error('Address not found. Make sure it is a valid US address.')
-  }
-  return { lat: point.lat, lng: point.lon }
+  const match = addressMatch(data?.results?.[0], address)
+  if (!match) throw new UnconfirmedAddressError('We could not confirm this address. Choose a search suggestion or enter a street address with city and state or ZIP code.')
+  return match
 }

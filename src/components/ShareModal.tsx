@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { useModalDialog } from '../hooks/useModalDialog'
 import { trackEvent } from '../utils/analytics'
 
 type Props = {
@@ -10,13 +11,15 @@ type Props = {
   isGps: boolean
   address: string
   onClose: () => void
+  returnFocus?: RefObject<HTMLElement | null>
 }
 
-export function ShareModal({ shareUrl, shareLongUrl, loading, error, onError, isGps, address, onClose }: Props) {
+export function ShareModal({ shareUrl, shareLongUrl, loading, error, onError, isGps, address, onClose, returnFocus }: Props) {
   const [copied, setCopied] = useState(false)
   const copiedTimer = useRef<number | null>(null)
   const value = shareUrl || shareLongUrl
   const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function'
+  const dialogRef = useModalDialog(true, onClose, { returnFocus })
 
   useEffect(() => () => {
     if (copiedTimer.current != null) window.clearTimeout(copiedTimer.current)
@@ -58,7 +61,7 @@ export function ShareModal({ shareUrl, shareLongUrl, loading, error, onError, is
 
   return (
     <div className="analysis-detail-overlay" onClick={onClose}>
-      <div className="analysis-detail-popup share-popup" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
+      <div ref={dialogRef} className="analysis-detail-popup share-popup" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
         <button className="analysis-detail-close" onClick={onClose} aria-label="Close">×</button>
         <h3 id="share-modal-title">Share Results</h3>
         {loading ? (

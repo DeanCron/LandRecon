@@ -413,6 +413,10 @@
   cursor: pointer;
 }
 
+.map-background {
+  display: contents;
+}
+
 .analysis-location-context {
   overflow-wrap: anywhere;
   margin-bottom: 12px;

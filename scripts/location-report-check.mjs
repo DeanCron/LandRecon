@@ -6,6 +6,16 @@ import { join } from 'node:path'
 const base = process.env.LOCATION_TEST_URL || 'http://127.0.0.1:5179'
 const browser = await chromium.launch({ headless: true })
 const fix = { latitude: 47.610123456, longitude: -122.330123456, accuracy: 18 }
+const avenue = {
+  id: 'avenue', type: 'Point Address',
+  address: { streetNumber: '350', streetName: '5th Avenue', municipality: 'New York', countrySubdivision: 'NY', postalCode: '10118' },
+  position: { lat: 40.7484, lon: -73.9857 },
+}
+const street = {
+  ...avenue, id: 'street',
+  address: { ...avenue.address, streetName: '5th Street', municipality: 'Brooklyn', postalCode: '11215' },
+  position: { lat: 40.672, lon: -73.9842 },
+}
 try {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, geolocation: fix, permissions: ['geolocation'] })
   const requests = []
@@ -13,10 +23,7 @@ try {
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url())
     if (url.pathname.includes('/search/2/search/')) {
-      return route.fulfill({ json: { results: [
-        { id: 'street', address: { streetNumber: '350', streetName: '5th Street', municipality: 'New York', postalCode: '11215' } },
-        { id: 'avenue', address: { streetNumber: '350', streetName: '5th Avenue', municipality: 'New York', countrySubdivision: 'NY', postalCode: '10118' } },
-      ] } })
+      return route.fulfill({ json: { results: [street, avenue] } })
     }
     if (url.pathname.includes('/reverseGeocode/')) {
       requests.push(url.href)
@@ -24,7 +31,7 @@ try {
     }
     if (url.pathname.includes('/geocode/')) {
       requests.push(url.href)
-      return route.fulfill({ json: { results: [{ position: { lat: 40, lon: -75 } }] } })
+      return route.fulfill({ json: { results: [street] } })
     }
     if (url.pathname.includes('FAC_Superfund_Site_Boundaries_EPA_Public')) return route.fulfill({ status: 503 })
     if (url.pathname === '/data/data-centers.json') {
@@ -42,12 +49,14 @@ try {
   if (artifacts) await mkdir(artifacts, { recursive: true })
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(base)
-  const addressInput = page.getByRole('textbox', { name: 'U.S. address to analyze' })
+  const addressInput = page.getByRole('combobox', { name: 'U.S. address to analyze' })
   await addressInput.fill('350 5th Ave')
   const firstAddress = page.getByRole('option').first()
   await firstAddress.waitFor()
   assert.equal(await firstAddress.locator('strong').innerText(), '350 5th Avenue')
   assert.equal(await firstAddress.locator('.address-suggestion-label > span').innerText(), 'New York, NY 10118')
+  await addressInput.press('ArrowDown')
+  assert.equal(await addressInput.getAttribute('aria-activedescendant'), await firstAddress.getAttribute('id'))
   await addressInput.fill('')
   const homeLocate = page.getByRole('button', { name: 'Score my location', exact: true })
   const box = await homeLocate.boundingBox()
@@ -84,12 +93,14 @@ try {
   await page.keyboard.press('Enter')
   const breakdown = page.getByRole('dialog', { name: 'Analysis detail' })
   await breakdown.getByText('Score Breakdown', { exact: false }).waitFor()
+  await page.waitForFunction(() => document.activeElement?.matches('.analysis-popout [data-dialog-focus]'))
   const superfundBreakdown = breakdown.locator('.score-breakdown-row').filter({ hasText: 'Superfund Sites' })
   assert.match(await superfundBreakdown.innerText(), /Data unavailable/)
   assert.equal(await superfundBreakdown.locator('.score-breakdown-bar-track').count(), 0)
   assert.equal(await scoreDetails.getAttribute('aria-expanded'), 'true')
   await page.keyboard.press('Escape')
   assert.equal(await scoreDetails.getAttribute('aria-expanded'), 'false')
+  assert.equal(await scoreDetails.evaluate((el) => el === document.activeElement), true)
   await report.getByText('More', { exact: true }).click()
   const tourTrigger = report.getByRole('button', { name: 'Take a quick tour' })
   await tourTrigger.focus()
@@ -185,8 +196,41 @@ try {
   })
   await page.getByRole('button', { name: 'Score my location', exact: true }).click()
   await page.getByRole('alert').filter({ hasText: 'blocked' }).waitFor()
+
+  const query = '350 5th Ave, New York, NY 10118'
+  await addressInput.fill(query)
+  await addressInput.press('Enter')
+  await page.getByRole('alert').filter({ hasText: 'could not confirm this address' }).waitFor()
+  const geocodesBeforeSelection = requests.filter((url) => url.includes('/geocode/')).length
+  assert.ok(geocodesBeforeSelection > 0)
+  assert.equal(await page.locator('.location-pin').count(), 0)
+  assert.equal(await page.getByRole('button', { name: 'Open analysis' }).count(), 0)
+  await page.getByRole('button', { name: 'Edit address' }).click()
+  const mapInput = page.getByRole('combobox', { name: 'Analyze a different address' })
+  assert.equal(await mapInput.inputValue(), query)
+  await mapInput.fill('350 5th Ave')
+  await page.getByRole('option').first().waitFor()
+  await mapInput.press('ArrowDown')
+  assert.equal(await mapInput.getAttribute('aria-activedescendant'), await page.getByRole('option').first().getAttribute('id'))
+  await mapInput.press('Enter')
+  const reportTrigger = page.getByRole('button', { name: 'Open analysis' })
+  await reportTrigger.waitFor()
+  assert.equal(requests.filter((url) => url.includes('/geocode/')).length, geocodesBeforeSelection, 'Selected suggestions reuse their point, without another geocode')
+  assert.equal(await page.evaluate(() => history.state.usr.landReconAddressMatch.lat), avenue.position.lat)
+  assert.equal(await page.locator('.analysis-panel').evaluate((el) => el.inert), true)
+  assert.equal(await page.locator('.layer-panel').evaluate((el) => el.inert), true)
+  await reportTrigger.focus()
+  await page.keyboard.press('Enter')
+  const reportDialog = page.getByRole('dialog', { name: 'Recon Report' })
+  await reportDialog.locator('.analysis-location-context').getByText('350 5th Avenue, New York, NY 10118').waitFor()
+  await page.waitForFunction(() => document.activeElement?.matches('.analysis-close'))
+  assert.equal(await page.locator('.map-background').evaluate((el) => el.inert), true)
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await reportDialog.evaluate((el) => el.contains(document.activeElement)), true)
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.activeElement?.matches('.analysis-toggle-btn'))
   assert.deepEqual(errors, [], 'No uncaught browser errors')
-  console.log('GPS report browser checks passed: exact coordinates, phone layouts, saved replay, PDF download, sharing, rescoring, and denial.')
+  console.log('Location report browser checks passed: GPS, address mismatch recovery, keyboard focus, phone layouts, PDF, and sharing.')
 } finally {
   await browser.close()
 }
