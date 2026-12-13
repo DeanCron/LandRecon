@@ -72,7 +72,8 @@ alters scores. For every factor the report shows:
 The on-screen report shows check coverage and the largest supported score
 drivers next to the grade. It groups findings, unavailable data, and checks
 still in progress separately from completed checks with no flags.
-**Run all checks again** clears the current results until new ones arrive.
+**Run all checks again** clears the current results until new ones arrive and
+moves keyboard focus to the report's progress.
 If airport noise data fails to load, choose **Reload page** to retry it.
 Open **How this score is calculated** for the detailed rules. A proximity
 finding is not a measurement of exposure or local impact. Saving is gated until every
@@ -121,8 +122,9 @@ continue to work.
 
 The mobile report uses scrollable content, wrapping actions, 44-pixel touch
 targets, and bottom safe-area spacing. To exercise the GPS flow with mocked
-providers and browser geolocation (no paid API calls), start the dev server with
-`VITE_TOMTOM_API_KEY=test-key` on port 5179, then run:
+providers and browser geolocation (no paid API calls), start the dev server on
+port 5179 with `VITE_TOMTOM_API_KEY=test-key` and `VITE_GOOGLE_MAPS_KEY=test-key`,
+then run:
 
 ```bash
 node scripts/location-report-check.mjs
