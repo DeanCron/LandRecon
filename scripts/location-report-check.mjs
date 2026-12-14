@@ -106,7 +106,7 @@ try {
   await page.waitForURL('**/map')
   const report = page.locator('.analysis-panel')
   const location = report.locator('.analysis-location-context')
-  const progress = report.getByRole('status').filter({ hasText: /checks finished|Searching for nearby Costcos/ })
+  const progress = report.locator('.analysis-report-progress')
   const score = report.locator('.analysis-score-bar')
   const dataCenters = report.getByRole('button', { name: /Data Centers.*Impacts not measured/ })
   await location.waitFor({ state: 'visible', timeout: 60000 })
@@ -116,7 +116,7 @@ try {
   }
   assert.equal(requests.filter((url) => url.includes('/geocode/')).length, 0, 'GPS must never forward-geocode the label')
   await dataCenters.waitFor()
-  assert.match(await progress.innerText(), /Checking this location/)
+  assert.match(await progress.innerText(), /Checking nearby data/)
   assert.equal(await score.count(), 0, 'Completed findings are visible without an in-progress grade')
   initialCostcoResponse.resolve()
   await page.waitForFunction(() => document.querySelector('.analysis-save-btn:enabled'), null, { timeout: 90000 })
@@ -127,12 +127,24 @@ try {
 
   assert.equal(await page.locator('.tour-overlay').count(), 0)
   assert.match(await score.innerText(), /Not a safety rating/)
-  assert.match(await score.locator('.analysis-score-coverage').innerText(), /[1-9]\d* checks? unavailable · Available data only/)
-  assert.match(await report.locator('.analysis-report-progress').innerText(), /All 12 checks finished/)
-  assert.match(await report.locator('.analysis-score-drivers').innerText(), /Data Centers/)
+  assert.match(await score.innerText(), /Some data is missing/)
+  assert.match(await progress.innerText(), /All 12 checks finished/)
+  assert.equal(await progress.evaluate((el) => el.getBoundingClientRect().height), 1, 'Completed progress does not take up report space')
+  assert.equal(await report.getByRole('heading', { name: 'What we found' }).count(), 1)
+  const missingChecks = report.getByRole('button', { name: /^Checks without data/ })
   const unavailable = report.getByRole('button', { name: /Superfund data unavailable/ })
+  assert.equal(await missingChecks.getAttribute('aria-expanded'), 'false')
+  assert.equal(await unavailable.count(), 0, 'Missing checks start collapsed')
+  await checkTouchTarget(missingChecks, 'Missing checks disclosure')
+  await page.emulateMedia({ media: 'print' })
+  await unavailable.waitFor({ state: 'visible' })
+  assert.equal(await missingChecks.count(), 0, 'Print shows the missing results, not their disclosure control')
+  await page.emulateMedia({ media: 'screen' })
+  await missingChecks.press('Enter')
+  assert.equal(await missingChecks.getAttribute('aria-expanded'), 'true')
   assert.match(await unavailable.locator('..').getAttribute('class'), /\bunavailable\b/)
-  await report.getByRole('heading', { name: 'Data unavailable', exact: true }).waitFor()
+  assert.equal(await report.locator('.analysis-unavailable-checks').getByText('No tornado data for this location').count(), 1,
+    'No data for this location is not a clear result')
   const recovery = report.locator('.analysis-error-banner')
   const retryAll = recovery.getByRole('button', { name: 'Run all checks again', exact: true })
   await retryAll.waitFor()
@@ -145,18 +157,19 @@ try {
     return sections.slice(1).every((el, i) =>
       sections[i].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
   }), 'The location and progress precede the score, then findings and tools')
-  const noFlags = report.getByRole('button', { name: /checks? with no flags/ })
+  const noFlags = report.getByRole('button', { name: /^No flags/ })
   const displayedCount = Number((await noFlags.innerText()).match(/\d+/)?.[0])
   await noFlags.click()
   assert.equal(await report.locator('.analysis-card:is(.clear,.good)').count(), displayedCount)
   await noFlags.click()
-  const scoreDetails = report.getByRole('button', { name: 'How this score is calculated' })
+  const scoreDetails = report.getByRole('button', { name: 'Why this score?' })
   await scoreDetails.focus()
   await page.keyboard.press('Enter')
   const breakdown = page.getByRole('dialog', { name: 'Analysis detail' })
   await breakdown.getByText('Score Breakdown', { exact: false }).waitFor()
   await page.waitForFunction(() => document.activeElement?.matches('.analysis-popout [data-dialog-focus]'))
   const superfundBreakdown = breakdown.locator('.score-breakdown-row').filter({ hasText: 'Superfund Sites' })
+  assert.match(await breakdown.locator('p').filter({ hasText: 'What lowered the score most' }).innerText(), /Data Centers/)
   assert.match(await superfundBreakdown.innerText(), /Data unavailable/)
   assert.equal(await superfundBreakdown.locator('.score-breakdown-bar-track').count(), 0)
   assert.equal(await scoreDetails.getAttribute('aria-expanded'), 'true')
@@ -182,7 +195,14 @@ try {
   await page.keyboard.press('Tab')
   assert.equal(await report.evaluate((el) => el.contains(document.activeElement)), true, 'Tab continues through the report after retrying')
   assert.equal(await breakdown.count(), 0, 'Retrying from the card should not open its details')
-  await report.getByText('More', { exact: true }).click()
+  assert.equal(await report.getByRole('button', { name: /Commute Time/ }).count(), 0, 'Commute setup does not occupy a findings card')
+  const moreGroup = report.getByRole('button', { name: 'More', exact: true })
+  await moreGroup.click()
+  const commuteAction = report.getByRole('button', { name: 'Check commute' })
+  await commuteAction.press('Enter')
+  await breakdown.getByText(/Enter your work address/).waitFor()
+  await page.keyboard.press('Escape')
+  assert.equal(await commuteAction.evaluate((el) => el === document.activeElement), true)
   await report.getByRole('button', { name: 'About LandRecon' }).click()
   assert.equal(await superfundCopy(about), homeSuperfundCopy, 'Home and report About must describe the same Superfund coverage')
   await checkTouchTarget(about.getByRole('button', { name: 'Close About' }), 'Report About close')
@@ -195,8 +215,14 @@ try {
   await page.keyboard.press('Escape')
   await tour.waitFor({ state: 'detached' })
   assert.equal(await tourTrigger.evaluate((el) => el === document.activeElement), true)
-  await report.getByText('More', { exact: true }).click()
+  const exportGroup = report.getByRole('button', { name: 'Export & share', exact: true })
+  await exportGroup.press('Enter')
+  assert.equal(await tourTrigger.isVisible(), false, 'Opening Export & share closes More')
+  await moreGroup.press('Enter')
+  assert.equal(await report.getByRole('button', { name: 'Share link', exact: true }).isVisible(), false, 'Opening More closes Export & share')
+  await moreGroup.press('Enter')
 
+  const toolbar = report.locator('.analysis-report-actions')
   for (const [width, height] of [[320, 568], [375, 667], [390, 844], [844, 390], [1280, 800]]) {
     await page.setViewportSize({ width, height })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `No page overflow at ${width}px`)
@@ -211,40 +237,62 @@ try {
     }
     assert.ok(await recovery.evaluate((el) => el.clientWidth >= el.parentElement.clientWidth - 2),
       `Recovery should span the findings grid at ${width}px`)
-    for (const selector of ['.map-score-location', '.analysis-action-btn', '.analysis-close', '.analysis-score-disclosure', '.analysis-error-banner-btn', '.analysis-card-retry']) {
+    const touchLayout = width <= 768
+    const controlPositions = () => toolbar.evaluate((row) => {
+      const bounds = row.getBoundingClientRect()
+      return [...row.querySelectorAll(':scope > button')].map((control) => {
+        const rect = control.getBoundingClientRect()
+        return { top: Math.round(rect.top - bounds.top), left: rect.left - bounds.left, width: rect.width, height: rect.height }
+      })
+    })
+    const closedPositions = await controlPositions()
+    assert.equal(closedPositions.length, 3)
+    assert.ok(closedPositions.every(({ top, width, height }) =>
+      top === closedPositions[0].top && width >= 44 && (touchLayout ? height >= 44 : height >= 32 && height < 44)),
+    `All three report actions fit one compact row at ${width}px`)
+    const reportHeader = report.locator('.analysis-header')
+    const viewMap = report.getByRole('button', { name: 'View map' })
+    await report.evaluate((panel) => { panel.scrollTop = panel.scrollHeight })
+    const headerBox = await reportHeader.boundingBox()
+    const closeBox = await viewMap.boundingBox()
+    assert.ok(headerBox && closeBox && closeBox.width >= 44 &&
+      (touchLayout ? headerBox.height <= 45 && closeBox.height >= 44 : headerBox.height <= 33 && closeBox.height >= 32),
+    `The sticky report header stays compact and View map remains reachable at ${width}px`)
+    for (const selector of ['.map-score-location', '.analysis-score-disclosure', '.analysis-error-banner-btn', '.analysis-card-retry']) {
       for (const action of await page.locator(selector).all()) {
         if (!await action.isVisible()) continue
         const rect = await action.boundingBox()
         assert.ok(rect && rect.width >= 44 && rect.height >= 44, `${selector} must be at least 44x44 at ${width}px`)
       }
     }
-    for (const trigger of await report.locator('.analysis-action-group > summary').all()) {
+    for (const trigger of [exportGroup, moreGroup]) {
       await report.evaluate((panel) => { panel.scrollTop = panel.scrollHeight })
       const label = await trigger.innerText()
-      const group = trigger.locator('..')
+      const optionsId = await trigger.getAttribute('aria-controls')
+      const options = toolbar.locator(`#${optionsId}`)
       await trigger.press('Enter')
-      await page.waitForFunction(() => {
-        const open = document.querySelector('.analysis-action-group[open]')
+      await page.waitForFunction((id) => {
+        const open = document.getElementById(id)
         const panel = open?.closest('.analysis-panel')
-        if (!panel) return false
+        if (!panel || open.hidden) return false
         const header = panel.querySelector('.analysis-header').getBoundingClientRect()
         const bottom = Math.min(panel.getBoundingClientRect().bottom, innerHeight)
-        return [...open.querySelectorAll('summary, button')].every((action) => {
+        return [open.previousElementSibling, ...open.querySelectorAll('button')].every((action) => {
           const bounds = action.getBoundingClientRect()
           return bounds.top >= header.bottom && bounds.bottom <= bottom
         })
-      }, null, { timeout: 5000 })
+      }, optionsId, { timeout: 5000 })
       assert.equal(await trigger.evaluate((el) => el === document.activeElement), true, `${label} keeps focus on the trigger`)
-      const touchLayout = width <= 768
-      for (const action of [trigger, ...await group.getByRole('button').all()]) {
+      assert.deepEqual(await controlPositions(), closedPositions, `${label} does not move the toolbar buttons`)
+      for (const action of await options.getByRole('button').all()) {
         const bounds = await action.boundingBox()
         assert.ok(bounds && bounds.width >= 44 && (touchLayout ? bounds.height >= 44 : bounds.height >= 32 && bounds.height < 44),
           `${label} uses the appropriate target size at ${width}px`)
       }
       await trigger.press('Enter')
-      await group.locator('button').first().waitFor({ state: 'hidden' })
+      await options.waitFor({ state: 'hidden' })
     }
-    const last = page.locator('.analysis-content').locator('button').last()
+    const last = report.locator('.analysis-content button:visible').last()
     await last.scrollIntoViewIfNeeded()
     assert.ok(await last.isVisible(), `Report's last action reachable at ${width}px`)
     if (artifacts && (width === 390 || width === 1280)) {
@@ -302,7 +350,7 @@ try {
   await page.keyboard.press('Escape')
   assert.equal(await progress.evaluate((el) => el === document.activeElement), true, 'Closing the retried details restores focus to the report')
 
-  const save = page.getByRole('button', { name: 'Save for comparison' })
+  const save = page.getByRole('button', { name: 'Save report for comparison' })
   await save.waitFor({ state: 'visible' })
   await page.waitForFunction(() => document.querySelector('.analysis-save-btn:enabled'), null, { timeout: 90000 })
   await save.click()
@@ -311,7 +359,6 @@ try {
   assert.equal(saved.gps.lng, fix.longitude)
 
   const downloadPromise = page.waitForEvent('download')
-  const exportGroup = report.getByText('Export & share', { exact: true })
   await exportGroup.focus()
   await page.keyboard.press('Enter')
   await page.getByRole('button', { name: 'Download PDF report' }).click()
@@ -332,6 +379,7 @@ try {
   noisePage.on('pageerror', (error) => errors.push(error.stack ?? error.message))
   noiseUnavailable = true
   await noisePage.goto(noiseFailureLink.href)
+  await noisePage.getByRole('button', { name: /^Checks without data/ }).press('Enter')
   const noiseRecovery = noisePage.locator('.analysis-error-banner')
   const reloadPage = noiseRecovery.getByRole('button', { name: 'Reload page', exact: true })
   await reloadPage.waitFor()
