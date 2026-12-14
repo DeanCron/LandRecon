@@ -90,6 +90,9 @@ The report puts **Save report**, **Export & share**, and **More** in a compact
 toolbar below the findings. Only one action group opens at a time. **More**
 includes an optional three-step tour. While scrolling, the compact sticky
 header keeps **View map** available without covering the report.
+On mobile, the map starts centered on the property at neighborhood scale;
+highlighted findings remain on the map even when they are outside the initial view.
+Choose **Layers** directly on the map to turn overlays such as flood zones on or off.
 Address suggestions on home and map prioritize exact street-type matches
 and display city, state, and ZIP on their own line when available.
 

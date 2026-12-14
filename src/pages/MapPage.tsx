@@ -3197,6 +3197,7 @@ function MapPage() {
         }
         targetLocationRef.current = L.latLng(lat, lng)
         setPropertyCoords({ lat, lng })
+        const locationZoom = window.matchMedia('(max-width: 768px)').matches ? 15 : 13
 
         const houseIcon = L.divIcon({
           className: 'location-pin',
@@ -3265,7 +3266,7 @@ function MapPage() {
             map.removeLayer(nearestErMarkerRef.current)
             nearestErMarkerRef.current = null
           }
-          map.flyTo([lat, lng], 13, { duration: 0.5 })
+          map.flyTo([lat, lng], locationZoom, { duration: 0.5 })
           setStatus('ready')
           runLocationAnalysis(lat, lng)
           requestAnimationFrame(() => map.invalidateSize())
@@ -3274,7 +3275,7 @@ function MapPage() {
 
         const map = L.map(mapContainer.current!, {
           center: [lat, lng],
-          zoom: 13,
+          zoom: locationZoom,
           // Match the base street/satellite tile maxZoom (21). Set explicitly
           // at creation so a marker cluster group added before the async base
           // tile layer loads (e.g. the Superfund analysis overlay on the first
@@ -5588,6 +5589,11 @@ function MapPage() {
 
     const center = map.getCenter()
 
+    // On a phone, fitting distant findings and the report sheet can zoom far
+    // away from the property. Leave the neighborhood view (or the user's
+    // chosen view) intact; the highlighted pins are still available to explore.
+    if (window.matchMedia('(max-width: 768px)').matches) return
+
     // Pan/zoom to encompass the address plus all analysis pins.
     // Strategy: build asymmetric bounds from actual pin positions and call
     // fitBounds with maxZoom = 14. That gives us:
@@ -5964,16 +5970,18 @@ function MapPage() {
       {/* Floating action buttons (mobile bottom FABs + desktop open chips) */}
       {!layerPanelOpen && (
         <button
+          type="button"
           ref={layerTriggerRef}
           className="layer-toggle-btn"
+          aria-controls="map-layer-panel"
+          aria-haspopup={mobilePanels ? 'dialog' : undefined}
           onClick={() => {
             setLayerPanelOpen(true)
             if (mobilePanels) setAnalysisPanelOpen(false)
           }}
-          aria-label="Open Map Layers panel"
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 17 12 22 22 17" /><polyline points="2 12 12 17 22 12" /></svg>
-          <span className="fab-label">Map Layers</span>
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 17 12 22 22 17" /><polyline points="2 12 12 17 22 12" /></svg>
+          <span className="fab-label">Layers</span>
         </button>
       )}
       {!analysisPanelOpen && reportReady && (
@@ -6064,6 +6072,7 @@ function MapPage() {
       )}
 
       <aside
+        id="map-layer-panel"
         ref={layerSheetRef}
         inert={!layerPanelOpen || (mobilePanels && (reportOpen || detailOpen || tourOpen))}
         tabIndex={-1}
@@ -6889,7 +6898,7 @@ function MapPage() {
               </ul>
               <h3>Optional map layers</h3>
               <p>
-                Open the <strong>Map Layers</strong> panel to overlay wildfire risk, power transmission lines,
+                Choose <strong>Layers</strong> on the map to overlay wildfire risk, power transmission lines,
                 FEMA flood zones, EPA industrial facilities, FCC broadband coverage, weather, air quality, and more on top of the map.
               </p>
               <h3>How scoring works</h3>

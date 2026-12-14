@@ -29,6 +29,7 @@ const checkTouchTarget = async (control, description) => {
 }
 try {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, geolocation: fix, permissions: ['geolocation'] })
+  await context.addInitScript(() => localStorage.setItem('LR_DEBUG', '1'))
   const requests = []
   const errors = []
   let superfundAvailable = false
@@ -66,7 +67,7 @@ try {
     if (url.pathname === '/maps/api/staticmap') return route.fulfill({ status: 503 })
     if (url.pathname === '/data/data-centers.json') {
       return route.fulfill({ json: [1, 2, 3].map((id) => ({
-        name: `Fixture facility ${id}`, lat: fix.latitude, lng: fix.longitude, status: 'Operational',
+        name: `Fixture facility ${id}`, lat: fix.latitude + (id === 3 ? 0.02 : 0), lng: fix.longitude, status: 'Operational',
       })) })
     }
     if (url.origin === base && !/^\/(api|overpass|overpass2|data)\//.test(url.pathname)) return route.continue()
@@ -75,6 +76,11 @@ try {
     return route.fulfill({ json: { elements: [], features: [], results: [] } })
   })
   const page = await context.newPage()
+  const zooms = []
+  page.on('console', (message) => {
+    const match = message.text().match(/^\[LR:map\] (?:Initial zoom level|Zoom level): (\d+)$/)
+    if (match) zooms.push(Number(match[1]))
+  })
   const artifacts = process.env.LOCATION_TEST_ARTIFACTS
   if (artifacts) await mkdir(artifacts, { recursive: true })
   page.on('pageerror', (error) => errors.push(error.stack ?? error.message))
@@ -120,6 +126,29 @@ try {
   assert.equal(await score.count(), 0, 'Completed findings are visible without an in-progress grade')
   initialCostcoResponse.resolve()
   await page.waitForFunction(() => document.querySelector('.analysis-save-btn:enabled'), null, { timeout: 90000 })
+  assert.equal(zooms[0], 15, 'A mobile report starts at neighborhood zoom')
+  assert.equal(zooms.at(-1), 15, 'A distant finding does not zoom the mobile map away from the property')
+  await report.getByRole('button', { name: 'View map' }).click()
+  const layersTrigger = page.getByRole('button', { name: 'Layers', exact: true })
+  await checkTouchTarget(layersTrigger, 'Layers button')
+  await layersTrigger.press('Enter')
+  const layersSheet = page.getByRole('dialog', { name: 'Map layers' })
+  await layersSheet.getByText('Water & flooding', { exact: false }).click()
+  await layersSheet.getByRole('checkbox', { name: 'FEMA Flood Zones' }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.activeElement?.matches('.layer-toggle-btn'))
+  assert.ok(await page.locator('.location-pin').evaluate((pin) => {
+    const marker = pin.getBoundingClientRect()
+    const map = pin.closest('.map-container').getBoundingClientRect()
+    return Math.abs((marker.left + marker.width / 2) - (map.left + map.width / 2)) < 2 &&
+      Math.abs((marker.top + marker.height / 2) - (map.top + map.height / 2)) < 2
+  }), 'The property stays centered when the mobile report closes')
+  await Promise.all([
+    page.waitForEvent('console', { predicate: (message) => message.text() === '[LR:map] Zoom level: 16' }),
+    page.locator('.map-container').dblclick({ position: { x: 80, y: 180 } }),
+  ])
+  assert.equal(zooms.at(-1), 16, 'The map remains manually zoomable')
+  await page.getByRole('button', { name: 'Open report' }).click()
   assert.ok(requests.some((url) => {
     const text = decodeURIComponent(url)
     return !text.includes('/reverseGeocode/') && text.includes(String(fix.latitude)) && text.includes(String(fix.longitude))
@@ -336,6 +365,7 @@ try {
   await progress.filter({ hasText: 'All 12 checks finished.' }).waitFor()
   await score.waitFor()
   assert.equal(await progress.evaluate((el) => el === document.activeElement), true, 'Focus stays on the progress after a full retry')
+  assert.equal(zooms.at(-1), 16, 'A report retry does not override the mobile map zoom')
   assert.ok(superfundRequests > superfundRequestsBeforeRetry, 'Running all checks again must retry the failed provider')
   assert.equal(await unavailable.count(), 0)
 
@@ -389,6 +419,19 @@ try {
   await noisePage.locator('.analysis-report-progress').filter({ hasText: 'All 12 checks finished.' }).waitFor()
   assert.equal(await reloadPage.count(), 0, 'A successful airport noise retry should remove the reload action')
   await noisePage.close()
+
+  const desktopPage = await context.newPage()
+  await desktopPage.setViewportSize({ width: 1280, height: 800 })
+  const desktopFit = desktopPage.waitForEvent('console', {
+    predicate: (message) => message.text().includes('[LR:analysis] fit analysis pins; zoom '),
+    timeout: 90000,
+  })
+  await desktopPage.goto(shareLink)
+  assert.match((await desktopFit).text(), /fit analysis pins; zoom 13 → \d+/,
+    'Desktop keeps its original fit-to-findings behavior')
+  await desktopPage.getByRole('button', { name: 'Layers', exact: true }).click()
+  await desktopPage.getByRole('heading', { name: 'Map Layers', exact: true }).waitFor()
+  await desktopPage.close()
 
   await page.goto(shareLink)
   await page.locator('.analysis-location-context').waitFor({ state: 'visible' })
