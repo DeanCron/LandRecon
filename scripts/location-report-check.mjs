@@ -196,7 +196,8 @@ try {
   assert.equal(await report.evaluate((el) => el.contains(document.activeElement)), true, 'Tab continues through the report after retrying')
   assert.equal(await breakdown.count(), 0, 'Retrying from the card should not open its details')
   assert.equal(await report.getByRole('button', { name: /Commute Time/ }).count(), 0, 'Commute setup does not occupy a findings card')
-  await report.getByText('More', { exact: true }).click()
+  const moreGroup = report.getByRole('button', { name: 'More', exact: true })
+  await moreGroup.click()
   const commuteAction = report.getByRole('button', { name: 'Check commute' })
   await commuteAction.press('Enter')
   await breakdown.getByText(/Enter your work address/).waitFor()
@@ -214,8 +215,14 @@ try {
   await page.keyboard.press('Escape')
   await tour.waitFor({ state: 'detached' })
   assert.equal(await tourTrigger.evaluate((el) => el === document.activeElement), true)
-  await report.getByText('More', { exact: true }).click()
+  const exportGroup = report.getByRole('button', { name: 'Export & share', exact: true })
+  await exportGroup.press('Enter')
+  assert.equal(await tourTrigger.isVisible(), false, 'Opening Export & share closes More')
+  await moreGroup.press('Enter')
+  assert.equal(await report.getByRole('button', { name: 'Share link', exact: true }).isVisible(), false, 'Opening More closes Export & share')
+  await moreGroup.press('Enter')
 
+  const toolbar = report.locator('.analysis-report-actions')
   for (const [width, height] of [[320, 568], [375, 667], [390, 844], [844, 390], [1280, 800]]) {
     await page.setViewportSize({ width, height })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `No page overflow at ${width}px`)
@@ -230,38 +237,60 @@ try {
     }
     assert.ok(await recovery.evaluate((el) => el.clientWidth >= el.parentElement.clientWidth - 2),
       `Recovery should span the findings grid at ${width}px`)
-    for (const selector of ['.map-score-location', '.analysis-action-btn', '.analysis-close', '.analysis-score-disclosure', '.analysis-error-banner-btn', '.analysis-card-retry']) {
+    const touchLayout = width <= 768
+    const controlPositions = () => toolbar.evaluate((row) => {
+      const bounds = row.getBoundingClientRect()
+      return [...row.querySelectorAll(':scope > button')].map((control) => {
+        const rect = control.getBoundingClientRect()
+        return { top: Math.round(rect.top - bounds.top), left: rect.left - bounds.left, width: rect.width, height: rect.height }
+      })
+    })
+    const closedPositions = await controlPositions()
+    assert.equal(closedPositions.length, 3)
+    assert.ok(closedPositions.every(({ top, width, height }) =>
+      top === closedPositions[0].top && width >= 44 && (touchLayout ? height >= 44 : height >= 32 && height < 44)),
+    `All three report actions fit one compact row at ${width}px`)
+    const reportHeader = report.locator('.analysis-header')
+    const viewMap = report.getByRole('button', { name: 'View map' })
+    await report.evaluate((panel) => { panel.scrollTop = panel.scrollHeight })
+    const headerBox = await reportHeader.boundingBox()
+    const closeBox = await viewMap.boundingBox()
+    assert.ok(headerBox && closeBox && closeBox.width >= 44 &&
+      (touchLayout ? headerBox.height <= 45 && closeBox.height >= 44 : headerBox.height <= 33 && closeBox.height >= 32),
+    `The sticky report header stays compact and View map remains reachable at ${width}px`)
+    for (const selector of ['.map-score-location', '.analysis-score-disclosure', '.analysis-error-banner-btn', '.analysis-card-retry']) {
       for (const action of await page.locator(selector).all()) {
         if (!await action.isVisible()) continue
         const rect = await action.boundingBox()
         assert.ok(rect && rect.width >= 44 && rect.height >= 44, `${selector} must be at least 44x44 at ${width}px`)
       }
     }
-    for (const trigger of await report.locator('.analysis-action-group > summary').all()) {
+    for (const trigger of [exportGroup, moreGroup]) {
       await report.evaluate((panel) => { panel.scrollTop = panel.scrollHeight })
       const label = await trigger.innerText()
-      const group = trigger.locator('..')
+      const optionsId = await trigger.getAttribute('aria-controls')
+      const options = toolbar.locator(`#${optionsId}`)
       await trigger.press('Enter')
-      await page.waitForFunction(() => {
-        const open = document.querySelector('.analysis-action-group[open]')
+      await page.waitForFunction((id) => {
+        const open = document.getElementById(id)
         const panel = open?.closest('.analysis-panel')
-        if (!panel) return false
+        if (!panel || open.hidden) return false
         const header = panel.querySelector('.analysis-header').getBoundingClientRect()
         const bottom = Math.min(panel.getBoundingClientRect().bottom, innerHeight)
-        return [...open.querySelectorAll('summary, button')].every((action) => {
+        return [open.previousElementSibling, ...open.querySelectorAll('button')].every((action) => {
           const bounds = action.getBoundingClientRect()
           return bounds.top >= header.bottom && bounds.bottom <= bottom
         })
-      }, null, { timeout: 5000 })
+      }, optionsId, { timeout: 5000 })
       assert.equal(await trigger.evaluate((el) => el === document.activeElement), true, `${label} keeps focus on the trigger`)
-      const touchLayout = width <= 768
-      for (const action of [trigger, ...await group.getByRole('button').all()]) {
+      assert.deepEqual(await controlPositions(), closedPositions, `${label} does not move the toolbar buttons`)
+      for (const action of await options.getByRole('button').all()) {
         const bounds = await action.boundingBox()
         assert.ok(bounds && bounds.width >= 44 && (touchLayout ? bounds.height >= 44 : bounds.height >= 32 && bounds.height < 44),
           `${label} uses the appropriate target size at ${width}px`)
       }
       await trigger.press('Enter')
-      await group.locator('button').first().waitFor({ state: 'hidden' })
+      await options.waitFor({ state: 'hidden' })
     }
     const last = report.locator('.analysis-content button:visible').last()
     await last.scrollIntoViewIfNeeded()
@@ -321,7 +350,7 @@ try {
   await page.keyboard.press('Escape')
   assert.equal(await progress.evaluate((el) => el === document.activeElement), true, 'Closing the retried details restores focus to the report')
 
-  const save = page.getByRole('button', { name: 'Save for comparison' })
+  const save = page.getByRole('button', { name: 'Save report for comparison' })
   await save.waitFor({ state: 'visible' })
   await page.waitForFunction(() => document.querySelector('.analysis-save-btn:enabled'), null, { timeout: 90000 })
   await save.click()
@@ -330,7 +359,6 @@ try {
   assert.equal(saved.gps.lng, fix.longitude)
 
   const downloadPromise = page.waitForEvent('download')
-  const exportGroup = report.getByText('Export & share', { exact: true })
   await exportGroup.focus()
   await page.keyboard.press('Enter')
   await page.getByRole('button', { name: 'Download PDF report' }).click()
