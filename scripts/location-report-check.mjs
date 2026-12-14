@@ -129,6 +129,14 @@ try {
   assert.equal(zooms[0], 15, 'A mobile report starts at neighborhood zoom')
   assert.equal(zooms.at(-1), 15, 'A distant finding does not zoom the mobile map away from the property')
   await report.getByRole('button', { name: 'View map' }).click()
+  const layersTrigger = page.getByRole('button', { name: 'Layers', exact: true })
+  await checkTouchTarget(layersTrigger, 'Layers button')
+  await layersTrigger.press('Enter')
+  const layersSheet = page.getByRole('dialog', { name: 'Map layers' })
+  await layersSheet.getByText('Water & flooding', { exact: false }).click()
+  await layersSheet.getByRole('checkbox', { name: 'FEMA Flood Zones' }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.activeElement?.matches('.layer-toggle-btn'))
   assert.ok(await page.locator('.location-pin').evaluate((pin) => {
     const marker = pin.getBoundingClientRect()
     const map = pin.closest('.map-container').getBoundingClientRect()
@@ -421,6 +429,8 @@ try {
   await desktopPage.goto(shareLink)
   assert.match((await desktopFit).text(), /fit analysis pins; zoom 13 → \d+/,
     'Desktop keeps its original fit-to-findings behavior')
+  await desktopPage.getByRole('button', { name: 'Layers', exact: true }).click()
+  await desktopPage.getByRole('heading', { name: 'Map Layers', exact: true }).waitFor()
   await desktopPage.close()
 
   await page.goto(shareLink)
