@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState, useCallback, useMemo, memo } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useCallback, useMemo, memo } from 'react'
 import { useLocation, useSearchParams, useNavigate } from 'react-router-dom'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -1038,18 +1038,6 @@ function MapPage() {
     modal: mobilePanels, lockScroll: false, returnFocus: reportActionRef,
   })
 
-  const revealReportActions = ({ currentTarget: group }: React.ToggleEvent<HTMLDetailsElement>) => {
-    const panel = sheetRef.current
-    if (!group.open || !panel) return
-
-    const panelTop = panel.getBoundingClientRect().top + panel.clientTop
-    const headerBottom = panel.querySelector('.analysis-header')?.getBoundingClientRect().bottom ?? panelTop
-    const visibleTop = Math.max(panelTop, headerBottom) + 4
-    const visibleBottom = panelTop + panel.clientHeight - 4
-    const bounds = group.getBoundingClientRect()
-    // Keep the trigger visible if the expanded group is too tall to fit.
-    panel.scrollTop += Math.min(Math.max(0, bounds.bottom - visibleBottom), bounds.top - visibleTop)
-  }
   const sheetDragRef = useRef<{ startY: number; startH: number } | null>(null)
   const [sheetHeight, setSheetHeight] = useState<number | null>(null)
   const SHEET_SNAP_PEEK = 15  // vh
@@ -6836,22 +6824,18 @@ function MapPage() {
         </div>
         {!analysisResults.loading && (
           <div className="analysis-report-tools">
-            <div className="analysis-report-actions">
-              <button type="button" className="analysis-action-btn analysis-save-btn" onClick={saveCurrentAnalysis}
-                disabled={!reportScoreReady}>Save for comparison</button>
-              <details className="analysis-action-group" onToggle={revealReportActions}>
-                <summary>Export &amp; share</summary>
-                <div className="analysis-action-options">
+            <ReportActionToolbar
+              exportActions={(
+                <>
                   <button type="button" className="analysis-action-btn" onClick={handleShare}>Share link</button>
                   <button type="button" className="analysis-action-btn" onClick={handleDownloadPdf} disabled={generatingPdf}>
                     {generatingPdf ? 'Preparing PDF…' : 'Download PDF report'}
                   </button>
                   <button type="button" className="analysis-action-btn" onClick={() => window.print()}>Print report</button>
-                </div>
-              </details>
-              <details className="analysis-action-group" onToggle={revealReportActions}>
-                <summary>More</summary>
-                <div className="analysis-action-options">
+                </>
+              )}
+              moreActions={(
+                <>
                   <button type="button" className="analysis-action-btn" onClick={() => setAnalysisDetail('commute')}>
                     Check commute
                   </button>
@@ -6860,9 +6844,12 @@ function MapPage() {
                   </button>
                   <button type="button" className="analysis-action-btn" onClick={() => setShowAbout(true)}>About LandRecon</button>
                   <button type="button" className="analysis-action-btn" onClick={replayTour}>Take a quick tour</button>
-                </div>
-              </details>
-            </div>
+                </>
+              )}
+            >
+              <button type="button" className="analysis-action-btn analysis-save-btn" onClick={saveCurrentAnalysis}
+                aria-label="Save report for comparison" title="Save for comparison" disabled={!reportScoreReady}>Save report</button>
+            </ReportActionToolbar>
             {pdfError && (
               <div className="analysis-pdf-error" role="alert">
                 <span>{pdfError}</span>
@@ -7062,6 +7049,55 @@ function MapPage() {
   )
 }
 
+function ReportActionToolbar({ children, exportActions, moreActions }: {
+  children: React.ReactNode
+  exportActions: React.ReactNode
+  moreActions: React.ReactNode
+}) {
+  const [open, setOpen] = useState<'export' | 'more' | null>(null)
+  const toolbarRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const toolbar = toolbarRef.current
+    const panel = toolbar?.closest<HTMLElement>('.analysis-panel')
+    const trigger = toolbar?.querySelector('[aria-expanded="true"]')
+    if (!toolbar || !panel || !trigger) return
+
+    const panelTop = panel.getBoundingClientRect().top + panel.clientTop
+    const headerBottom = panel.querySelector('.analysis-header')?.getBoundingClientRect().bottom ?? panelTop
+    const visibleTop = Math.max(panelTop, headerBottom) + 4
+    const visibleBottom = panelTop + panel.clientHeight - 4
+    // Keep the trigger visible when the expanded actions are taller than the report.
+    panel.scrollTop += Math.min(
+      Math.max(0, toolbar.getBoundingClientRect().bottom - visibleBottom),
+      trigger.getBoundingClientRect().top - visibleTop,
+    )
+  }, [open])
+
+  return (
+    <div className="analysis-report-actions" ref={toolbarRef}>
+      {children}
+      {([
+        ['export', 'Export & share', exportActions],
+        ['more', 'More', moreActions],
+      ] as const).map(([group, label, actions]) => (
+        <Fragment key={group}>
+          <button
+            type="button"
+            className="analysis-action-btn analysis-action-trigger"
+            aria-expanded={open === group}
+            aria-controls={`report-${group}-actions`}
+            onClick={() => setOpen((current) => current === group ? null : group)}
+          >{label}</button>
+          <div className="analysis-action-options" id={`report-${group}-actions`} hidden={open !== group}>
+            {actions}
+          </div>
+        </Fragment>
+      ))}
+    </div>
+  )
+}
 
 type AnalysisReportCardsProps = {
   analysisProgress: Record<string, 'pending' | 'done'>

@@ -86,8 +86,10 @@ are trustworthy. Saved evidence persists with the analysis; legacy records saved
 before this feature show "Evidence details unavailable for this saved analysis.
 Re-analyze to refresh." and are refreshed on re-analysis.
 
-The report puts **Save for comparison**, **Export & share**, and **More**
-below the score summary. **More** includes an optional three-step tour.
+The report puts **Save report**, **Export & share**, and **More** in a compact
+toolbar below the findings. Only one action group opens at a time. **More**
+includes an optional three-step tour. While scrolling, the compact sticky
+header keeps **View map** available without covering the report.
 Address suggestions on home and map prioritize exact street-type matches
 and display city, state, and ZIP on their own line when available.
 
