@@ -3197,6 +3197,7 @@ function MapPage() {
         }
         targetLocationRef.current = L.latLng(lat, lng)
         setPropertyCoords({ lat, lng })
+        const locationZoom = window.matchMedia('(max-width: 768px)').matches ? 15 : 13
 
         const houseIcon = L.divIcon({
           className: 'location-pin',
@@ -3265,7 +3266,7 @@ function MapPage() {
             map.removeLayer(nearestErMarkerRef.current)
             nearestErMarkerRef.current = null
           }
-          map.flyTo([lat, lng], 13, { duration: 0.5 })
+          map.flyTo([lat, lng], locationZoom, { duration: 0.5 })
           setStatus('ready')
           runLocationAnalysis(lat, lng)
           requestAnimationFrame(() => map.invalidateSize())
@@ -3274,7 +3275,7 @@ function MapPage() {
 
         const map = L.map(mapContainer.current!, {
           center: [lat, lng],
-          zoom: 13,
+          zoom: locationZoom,
           // Match the base street/satellite tile maxZoom (21). Set explicitly
           // at creation so a marker cluster group added before the async base
           // tile layer loads (e.g. the Superfund analysis overlay on the first
@@ -5587,6 +5588,11 @@ function MapPage() {
     }
 
     const center = map.getCenter()
+
+    // On a phone, fitting distant findings and the report sheet can zoom far
+    // away from the property. Leave the neighborhood view (or the user's
+    // chosen view) intact; the highlighted pins are still available to explore.
+    if (window.matchMedia('(max-width: 768px)').matches) return
 
     // Pan/zoom to encompass the address plus all analysis pins.
     // Strategy: build asymmetric bounds from actual pin positions and call
